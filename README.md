@@ -3,6 +3,7 @@
   <h1>HeaderScope</h1>
   <p><strong>Per-tab HTTP request &amp; response header manager for Chromium browsers.</strong></p>
   <p>
+    <a href="https://github.com/jiagenli/headerscope/releases/latest"><img src="https://img.shields.io/github/v/release/jiagenli/headerscope?color=2563eb&label=release" alt="Latest Release"></a>
     <a href="https://github.com/jiagenli/headerscope/actions/workflows/ci.yml"><img src="https://github.com/jiagenli/headerscope/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb.svg" alt="MIT License"></a>
     <img src="https://img.shields.io/badge/Manifest-V3-0d9488.svg" alt="Manifest V3">
@@ -40,16 +41,25 @@ Most HTTP header extensions apply rules globally across the entire browser. When
 
 ## Installation
 
-HeaderScope runs directly from source without `npm install` or a bundler.
+### Option 1: Download from GitHub Releases (Recommended)
 
-1. Clone this repository or download the source ZIP:
-   ```bash
-   git clone https://github.com/jiagenli/headerscope.git
-   ```
+No Git, Node.js, or command line required:
+
+1. Download **`headerscope-v1.0.0.zip`** from the [**Latest Release**](https://github.com/jiagenli/headerscope/releases/latest) page and unzip it into a permanent folder (so the folder stays on disk while you use the extension).
 2. Open `chrome://extensions` in Google Chrome, Microsoft Edge, Brave, or any Chromium-based browser (Chrome 102+).
 3. Enable **Developer mode** in the top-right corner.
-4. Click **Load unpacked** and select the `headerscope` directory (the folder containing `manifest.json`).
+4. Click **Load unpacked** and select the unzipped `headerscope-v1.0.0` folder (or drag the unzipped folder directly onto the `chrome://extensions` page).
 5. Pin **HeaderScope** to your browser toolbar so you can see per-tab active/dimmed icon states at a glance.
+
+### Option 2: From Source (For Contributors)
+
+HeaderScope runs directly from source without `npm install` or a bundler:
+
+```bash
+git clone https://github.com/jiagenli/headerscope.git
+```
+
+Load the cloned `headerscope` folder via `chrome://extensions` → **Load unpacked**. To build a clean distribution ZIP locally, run `npm run pack` (outputs `dist/headerscope-v1.0.0.zip`).
 
 ## Quick Start
 

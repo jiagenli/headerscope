@@ -24,6 +24,7 @@
     "devtools"
   ],
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "pack": "node tools/pack-release.mjs"
   }
 }

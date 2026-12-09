@@ -3,6 +3,7 @@
   <h1>HeaderScope</h1>
   <p><strong>支持按标签页独立隔离与跨页自动继承的 Chromium HTTP 请求头 / 响应头扩展。</strong></p>
   <p>
+    <a href="https://github.com/jiagenli/headerscope/releases/latest"><img src="https://img.shields.io/github/v/release/jiagenli/headerscope?color=2563eb&label=release" alt="Latest Release"></a>
     <a href="https://github.com/jiagenli/headerscope/actions/workflows/ci.yml"><img src="https://github.com/jiagenli/headerscope/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb.svg" alt="MIT License"></a>
     <img src="https://img.shields.io/badge/Manifest-V3-0d9488.svg" alt="Manifest V3">
@@ -40,16 +41,25 @@
 
 ## 安装方式
 
-源码目录直接包含 `manifest.json`，无需安装依赖或构建即可直接加载：
+### 方式一：从 GitHub Releases 下载安装包（推荐，无需命令行）
 
-1. 克隆仓库或下载源码压缩包并解压：
-   ```bash
-   git clone https://github.com/jiagenli/headerscope.git
-   ```
+适合直接安装使用，压缩包内仅包含纯净运行文件（不含测试与开发脚本）：
+
+1. 前往 [**GitHub Releases 最新版本**](https://github.com/jiagenli/headerscope/releases/latest) 下载 **`headerscope-v1.0.0.zip`**，解压到一个固定目录（注意保留该目录不要删除）。
 2. 在 Chrome、Edge、Brave 或其他 Chromium 内核浏览器（Chrome 102+）中打开 `chrome://extensions`。
 3. 开启右上角 **开发者模式（Developer mode）**。
-4. 点击左上角 **加载已解压的扩展程序（Load unpacked）**，选择 `headerscope` 目录。
+4. 点击左上角 **加载已解压的扩展程序（Load unpacked）**，选择解压出来的 `headerscope-v1.0.0` 文件夹（或直接将该文件夹拖入 `chrome://extensions` 页面）。
 5. 建议在浏览器右上角扩展菜单中将 **HeaderScope** 固定（Pin）到工具栏，便于随时查看图标明暗与角标状态。
+
+### 方式二：克隆源码（适合参与开发贡献）
+
+源码目录直接包含 `manifest.json`，无需安装依赖或构建即可直接加载：
+
+```bash
+git clone https://github.com/jiagenli/headerscope.git
+```
+
+在 `chrome://extensions` 中加载克隆出的 `headerscope` 目录即可。如需在本地生成纯净发布压缩包，执行 `npm run pack`（产物输出至 `dist/headerscope-v1.0.0.zip`）。
 
 ## 快速上手
 
