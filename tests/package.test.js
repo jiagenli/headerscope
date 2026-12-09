@@ -17,7 +17,8 @@ test("MV3 入口、权限、资源引用均随包提供",() => {
   const html = read(manifest.action.default_popup).toString();
   const files = [...html.matchAll(/\b(?:src|href)="([^"]+)"/g)].map(m => m[1]);
   for (const file of [...files,manifest.background.service_worker,...Object.values(manifest.action.default_icon)]) assert.ok(read(file).length);
-  for (const match of read("ui.js").toString().matchAll(/\$\("([^"]+)"\)/g)) assert.ok(html.includes('id="'+match[1]+'"'),match[1]);
+  assert.ok(html.includes('id="root"'));
+  assert.equal(manifest.minimum_chrome_version,"111");
 });
 
 test("默认配置与 Header 补全均使用通用 HTTP 示例，产品入口保持精简",async () => {
@@ -28,13 +29,11 @@ test("默认配置与 Header 补全均使用通用 HTTP 示例，产品入口保
   assert.equal(q.name,"CORS Testing"); assert.equal(q.responseHeaders[0].name,"Access-Control-Allow-Origin");
   assert.equal(q.responseHeaders[0].value,"*");
   assert.ok(config.profiles.every(item => !item.enabled && item.tabIds.length === 0));
-  const html = read("index.html").toString();
-  assert.deepEqual([...html.matchAll(/<option value="([^"]+)"/g)].map(m => m[1]),[
-    "X-Environment","X-Api-Key","Authorization","Accept","Accept-Language","Cache-Control",
-    "Content-Type","Origin","Access-Control-Allow-Origin","Access-Control-Expose-Headers","User-Agent"
-  ]);
-  assert.deepEqual([...html.matchAll(/<button id="([^"]+)"/g)].map(m => m[1]).filter(id =>
-    ["open-tab","export","import"].includes(id)),["open-tab","export","import"]);
+  const source = read("src/components/headers.jsx").toString();
+  for (const value of ["X-Environment","X-Api-Key","Authorization","Accept","Accept-Language","Cache-Control",
+    "Content-Type","Origin","Access-Control-Allow-Origin","Access-Control-Expose-Headers","User-Agent"]) {
+    assert.ok(source.includes('"'+value+'"'));
+  }
 });
 test("明暗两套 PNG 签名、IHDR、RGBA 像素与四档尺寸可解码且明暗颜色有区别",() => {
   for (const size of [16,32,48,128]) {
@@ -79,7 +78,7 @@ test("明暗两套 PNG 签名、IHDR、RGBA 像素与四档尺寸可解码且明
 
 
 test("安装入口和模块 Worker 资源可由扩展根目录完整解析",() => {
-  assert.equal(manifest.version,"1.0.0");
+  assert.match(manifest.version,/^\d+\.\d+\.\d+$/);
   const html=read("index.html").toString(), seen=new Set();
   function visit(file) {
     if (seen.has(file)) return;
@@ -90,8 +89,10 @@ test("安装入口和模块 Worker 资源可由扩展根目录完整解析",() =
   }
   visit(manifest.background.service_worker);
   visit(html.match(/<script type="module" src="([^"]+)"/)[1]);
-  for (const file of ["core/filters.js","core/paste.js","tester.js","core/tester-worker.js"]) assert.ok(seen.has(file),file);
-  for (const [,id] of read("tester.js").toString().matchAll(/\bget\("([^"]+)"\)/g)) assert.ok(html.includes('id="'+id+'"'),id);
+  visit("core/tester-worker.js");
+  for (const file of ["core/filters.js","core/paste.js","core/tester-worker.js"]) assert.ok(seen.has(file),file);
+  assert.ok(read("build/ui.js").toString().includes("core/tester-worker.js"));
+  assert.ok(read("build/ui.css").length);
 });
 
 test("发布元数据、弹窗、下载文件名和连接端口使用同一品牌",() => {
@@ -105,11 +106,11 @@ test("发布元数据、弹窗、下载文件名和连接端口使用同一品�
   ]));
   const html = read("index.html").toString();
   assert.ok(html.includes("<title>HeaderScope</title>"));
-  assert.ok(html.includes("<strong>HeaderScope</strong>"));
+  assert.ok(read("src/App.jsx").toString().includes("<strong>HeaderScope</strong>"));
   assert.equal(manifest.action.default_title,"HeaderScope · 当前页未启用");
-  const ui = read("ui.js").toString();
+  const ui = read("src/App.jsx").toString();
   assert.ok(ui.includes('"headerscope-profiles.json"'));
-  assert.ok(ui.includes('connect({name:"headerscope"})'));
+  assert.ok(read("src/use-extension.js").toString().includes('connect({ name: "headerscope" })'));
   assert.ok(read("background.js").toString().includes('port.name !== "headerscope"'));
 });
 

@@ -1,0 +1,15 @@
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  build: {
+    target: "chrome111",
+    outDir: "build",
+    rollupOptions: {
+      input: "src/main.jsx",
+      output: { entryFileNames: "ui.js", assetFileNames: "ui.[ext]" }
+    }
+  }
+});

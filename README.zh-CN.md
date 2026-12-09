@@ -37,7 +37,7 @@
 | **精细化 MV3 过滤（Filters）** | 支持组合目标接口域名（`Request domains`）、排除域名（`Exclude domains`）、页面来源域名（`Main tab domains`）、URL 通配符（`*/api/v1/*`、`\|\|api.example.com^`）、RE2 预检正则、请求资源类型（一键选 `仅接口 XHR/Fetch` 或 `仅页面文档`）以及 HTTP 方法（`GET`、`POST` 等）。 |
 | **内置规则命中测试器** | Chrome 开发者工具的 *Copy as cURL* 不会显示 `declarativeNetRequest` 在底层网络栈写入的请求头。通过 **`⋯ → 测试命中`** 可在隔离 Web Worker 中预演冲突消解后的最终 Header 修改明细，并与浏览器原生 `declarativeNetRequest.testMatchOutcome` 交叉核验规则 ID。 |
 | **无缝迁移 ModHeader 备份** | 原生支持直接导入 ModHeader 导出的 JSON 文件（单个 Profile 或数组），自动映射名称、角标、备注、请求/响应头及兼容 URL 正则；导入后默认处于未启用态，防止大批量导入瞬间污染当前浏览会话。 |
-| **免构建 · 零依赖 · 零遥测** | 原生 ES Modules 编写，无第三方运行时依赖、无需打包构建、无需登录账号、无任何分析统计或外部网络请求。 |
+| **现代组件 · 零遥测** | React、Tailwind CSS v4、Radix 控件与 Lucide 图标通过 Vite 本地打包，无需登录账号，无分析统计或远程 UI 资源。 |
 
 ## 安装方式
 
@@ -45,21 +45,24 @@
 
 适合直接安装使用，压缩包内仅包含纯净运行文件（不含测试与开发脚本）：
 
-1. 前往 [**GitHub Releases 最新版本**](https://github.com/jiagenli/headerscope/releases/latest) 下载 **`headerscope-v1.0.0.zip`**，解压到一个固定目录（注意保留该目录不要删除）。
-2. 在 Chrome、Edge、Brave 或其他 Chromium 内核浏览器（Chrome 102+）中打开 `chrome://extensions`。
+1. 前往 [**GitHub Releases 最新版本**](https://github.com/jiagenli/headerscope/releases/latest) 下载 **`headerscope-v1.0.1.zip`**，解压到一个固定目录（注意保留该目录不要删除）。
+2. 在 Chrome、Edge、Brave 或其他 Chromium 内核浏览器（Chrome 111+）中打开 `chrome://extensions`。
 3. 开启右上角 **开发者模式（Developer mode）**。
-4. 点击左上角 **加载已解压的扩展程序（Load unpacked）**，选择解压出来的 `headerscope-v1.0.0` 文件夹（或直接将该文件夹拖入 `chrome://extensions` 页面）。
+4. 点击左上角 **加载已解压的扩展程序（Load unpacked）**，选择解压出来的 `headerscope-v1.0.1` 文件夹（或直接将该文件夹拖入 `chrome://extensions` 页面）。
 5. 建议在浏览器右上角扩展菜单中将 **HeaderScope** 固定（Pin）到工具栏，便于随时查看图标明暗与角标状态。
 
 ### 方式二：克隆源码（适合参与开发贡献）
 
-源码目录直接包含 `manifest.json`，无需安装依赖或构建即可直接加载：
+先安装依赖并构建 UI 静态资源，再加载源码目录：
 
 ```bash
 git clone https://github.com/jiagenli/headerscope.git
+cd headerscope
+npm ci
+npm run build
 ```
 
-在 `chrome://extensions` 中加载克隆出的 `headerscope` 目录即可。如需在本地生成纯净发布压缩包，执行 `npm run pack`（产物输出至 `dist/headerscope-v1.0.0.zip`）。
+在 `chrome://extensions` 中加载构建后的 `headerscope` 目录。UI 改动后重新构建，再点击扩展的「重新加载」。如需在本地生成纯净发布压缩包，执行 `npm run pack`（产物输出至 `dist/headerscope-v1.0.1.zip`）。
 
 ## 快速上手
 
@@ -113,20 +116,23 @@ git clone https://github.com/jiagenli/headerscope.git
 | `core/filters.js` | 通配符（`*`、`\|\|`、`^`、`\|`）与 RE2 正则语法预检、域名边界匹配与请求条件求值 |
 | `core/rules-compiler.js` | 将 Profile 与实时标签页编译为合法 DNR 会话规则的纯函数编译器 + 请求/响应头优先级冲突模拟器 |
 | `core/paste.js` | 字面量级 `curl -H / --header` 词法解析器、多行原生 HTTP 头解析与常用标准预设（`No-Cache`、`X-Request-ID`、`CORS *`） |
-| `core/render-scheduler.js` | 感知鼠标按下与焦点时序的 DOM 重绘调度器，防止输入框失焦与后台异步快照重绘吞掉按钮点击 |
-| `index.html`、`ui.js`、`style.css` | 780×560 弹窗与独立全屏编辑标签页（支持 Light / Dark 双主题） |
-| `tester.js`、`core/tester-worker.js` | 规则命中测试器交互及带超时保护的独立 Web Worker 模拟执行 |
+| `src/use-extension.js`、`src/components/draft-input.jsx` | 扩展快照订阅与本地输入草稿，保持输入焦点并按字段合并 Undo |
+| `index.html`、`src/`、`build/` | 780×560 弹窗与独立全屏编辑标签页（支持 Light / Dark 双主题） |
+| `src/tester.js`、`core/tester-worker.js` | 规则命中测试器交互及带超时保护的独立 Web Worker 模拟执行 |
 | `tools/generate-icons.py` | 仅依赖 Python 标准库的 4 倍超采样抗锯齿图标生成脚本（输出 16/32/48/128 四档亮蓝与暗灰 RGBA PNG） |
 
 ## 本地开发与测试
 
-需安装 **Node.js 22+**（使用 Node 内置 `node:test` 运行，无需安装任何 npm 依赖包）：
+需安装 **Node.js 22.12+**。核心测试使用 `node:test`，React 交互测试使用 jsdom 与 Testing Library：
 
 ```bash
+npm ci
+npm run build
 npm test
+npm run pack
 ```
 
-全套 **121 项自动化测试**覆盖：DNR Schema 约束、RFC 7230 Header 名称与 CRLF 注入拦截、多标签页隔离、多跳子页继承、浏览器重启防 `tabId` 复用误绑、优先级冲突消解、ModHeader 与 `cURL` 解析容错、Chromium 失焦点击事件时序及 PNG 像素级解码校验。
+全套 **全部自动化测试**覆盖：DNR Schema 约束、RFC 7230 Header 名称与 CRLF 注入拦截、多标签页隔离、多跳子页继承、浏览器重启防 `tabId` 复用误绑、优先级冲突消解、ModHeader 与 `cURL` 解析容错、Chromium 失焦点击事件时序及 PNG 像素级解码校验。
 
 如需重新生成全部尺寸图标（仅使用 Python 3 标准库）：
 

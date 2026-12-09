@@ -37,7 +37,7 @@ Most HTTP header extensions apply rules globally across the entire browser. When
 | **Precision MV3 Filters** | Combine request domains, excluded domains (`excludedRequestDomains`), initiator domains, URL wildcards (`*/api/v1/*`, `\|\|api.example.com^`), RE2-validated regexes, resource types (`XHR/Fetch only`, `Documents only`), and HTTP methods (`GET`, `POST`, etc.). |
 | **Built-in Rule Match Tester** | Chrome DevTools *Copy as cURL* omits headers injected at the network layer by `declarativeNetRequest`. The built-in tester simulates resolved header mutations in a Web Worker and cross-checks matched rule IDs against Chrome's native `declarativeNetRequest.testMatchOutcome`. |
 | **ModHeader Migration** | Import ModHeader JSON exports (single profile or profile array) alongside native backups. Imported profiles remain paused by default so large imports never pollute active tabs unexpectedly. |
-| **Zero Build &amp; Zero Telemetry** | Pure ES Modules with zero runtime dependencies, no build step, no accounts, and no analytics or remote calls. |
+| **Modern UI &amp; Zero Telemetry** | React, Tailwind CSS v4, Radix controls and Lucide icons, bundled locally with Vite. No accounts, analytics or remote UI assets. |
 
 ## Installation
 
@@ -45,21 +45,24 @@ Most HTTP header extensions apply rules globally across the entire browser. When
 
 No Git, Node.js, or command line required:
 
-1. Download **`headerscope-v1.0.0.zip`** from the [**Latest Release**](https://github.com/jiagenli/headerscope/releases/latest) page and unzip it into a permanent folder (so the folder stays on disk while you use the extension).
-2. Open `chrome://extensions` in Google Chrome, Microsoft Edge, Brave, or any Chromium-based browser (Chrome 102+).
+1. Download **`headerscope-v1.0.1.zip`** from the [**Latest Release**](https://github.com/jiagenli/headerscope/releases/latest) page and unzip it into a permanent folder (so the folder stays on disk while you use the extension).
+2. Open `chrome://extensions` in Google Chrome, Microsoft Edge, Brave, or any Chromium-based browser (Chrome 111+).
 3. Enable **Developer mode** in the top-right corner.
-4. Click **Load unpacked** and select the unzipped `headerscope-v1.0.0` folder (or drag the unzipped folder directly onto the `chrome://extensions` page).
+4. Click **Load unpacked** and select the unzipped `headerscope-v1.0.1` folder (or drag the unzipped folder directly onto the `chrome://extensions` page).
 5. Pin **HeaderScope** to your browser toolbar so you can see per-tab active/dimmed icon states at a glance.
 
 ### Option 2: From Source (For Contributors)
 
-HeaderScope runs directly from source without `npm install` or a bundler:
+Build the local UI assets before loading the source directory:
 
 ```bash
 git clone https://github.com/jiagenli/headerscope.git
+cd headerscope
+npm ci
+npm run build
 ```
 
-Load the cloned `headerscope` folder via `chrome://extensions` → **Load unpacked**. To build a clean distribution ZIP locally, run `npm run pack` (outputs `dist/headerscope-v1.0.0.zip`).
+Load the built `headerscope` folder via `chrome://extensions` → **Load unpacked**. After UI changes, rebuild and reload the extension. To build a clean distribution ZIP locally, run `npm run pack` (outputs `dist/headerscope-v1.0.1.zip`).
 
 ## Quick Start
 
@@ -113,20 +116,23 @@ Load the cloned `headerscope` folder via `chrome://extensions` → **Load unpack
 | `core/filters.js` | Wildcard (`*`, `\|\|`, `^`, `\|`) and RE2 regex validation, domain boundary matching, and condition evaluation |
 | `core/rules-compiler.js` | Pure compiler mapping profiles and live tabs into valid DNR rules + deterministic request/response header conflict simulator |
 | `core/paste.js` | Literal shell tokenizer for `curl -H / --header` commands, raw HTTP header parser, and standard header presets (`No-Cache`, `X-Request-ID`, `CORS *`) |
-| `core/render-scheduler.js` | Pointer/focus-aware DOM render scheduler preventing async background snapshots from swallowing button clicks during input blur |
-| `index.html`, `ui.js`, `style.css` | 780×560 popup and full-tab editor UI with Light &amp; Dark themes |
-| `tester.js`, `core/tester-worker.js` | Rule match tester UI and isolated Web Worker simulation with timeout protection |
+| `src/use-extension.js`, `src/components/draft-input.jsx` | Extension snapshot subscription and local input drafts with stable focus and per-field Undo coalescing |
+| `index.html`, `src/`, `build/` | 780×560 popup and full-tab editor UI with Light &amp; Dark themes |
+| `src/tester.js`, `core/tester-worker.js` | Rule match tester UI and isolated Web Worker simulation with timeout protection |
 | `tools/generate-icons.py` | Zero-dependency Python script rendering 4× supersampled anti-aliased RGBA PNG icons (`16`, `32`, `48`, `128`) in active blue and inactive slate-gray |
 
 ## Development &amp; Testing
 
-Requires **Node.js 22+** (uses the built-in `node:test` runner with zero external packages):
+Requires **Node.js 22.12+**. Core tests use `node:test`; React interactions run in jsdom with Testing Library:
 
 ```bash
+npm ci
+npm run build
 npm test
+npm run pack
 ```
 
-The 121-test suite covers DNR schema invariants, RFC 7230 header token &amp; CRLF validation, multi-tab isolation, multi-hop child-tab inheritance, session-epoch restart safety, priority conflict resolution, ModHeader &amp; `cURL` parsers, Chromium focus/click event ordering, and raw PNG RGBA pixel decoding.
+The test suite covers DNR schema invariants, RFC 7230 header token &amp; CRLF validation, multi-tab isolation, multi-hop child-tab inheritance, session-epoch restart safety, priority conflict resolution, ModHeader &amp; `cURL` parsers, Chromium focus/click event ordering, and raw PNG RGBA pixel decoding.
 
 To regenerate all icon assets from source using only the Python 3 standard library:
 
