@@ -155,7 +155,9 @@ test("标签组选择器显示颜色、名称和数量，选组启用，总开�
   await h.click("启用 Profile"); assert.equal(h.config.profiles[0].enabled,true);
   await h.choose("目标标签组","选择标签组");
   assert.equal(h.config.profiles[0].groupId,null); assert.equal(h.config.profiles[0].enabled,false);
-  assert.equal(button("启用 Profile").disabled,true);
+  assert.equal(button("启用 Profile").disabled,false);
+  await h.click("启用 Profile");
+  assert.equal(h.config.profiles[0].groupId,10); assert.equal(h.config.profiles[0].enabled,true);
 });
 
 test("Filters 只含六张请求过滤卡片，范围和选组始终在主面板顶部",async t => {
@@ -411,13 +413,15 @@ test("非中文 Unicode Value 只提示，ASCII 值和 Remove 不显示提示",a
   assert.equal(document.querySelector('[role="note"]'),null);
 });
 
-test("没有现存标签组时一键建组可用，组模式未关联前启用被禁用",async t => {
+test("没有现存标签组时主按钮、侧栏开关与一键建组均可直接将当前页建组并启用",async t => {
   const h=await setup(t,{groups:[]});
   h.tabs.forEach(tab=>tab.groupId=-1); await h.broadcast();
   await h.click("启用 Profile"); await h.click("跟随标签组");
   assert.equal(h.config.profiles[0].enabled,false); assert.equal(h.config.profiles[0].groupId,null);
-  assert.equal(button("启用 Profile").disabled,true); assert.equal(button("将当前页建组并绑定").disabled,false);
-  await h.click("将当前页建组并绑定");
+  assert.equal(button("启用 Profile").disabled,false); assert.equal(button("将当前页建组并绑定").disabled,false);
+  const toggle=getByRole(document.body,"switch",{name:"启用 Profile Development"});
+  assert.equal(toggle.disabled,false);
+  await h.click("启用 Profile");
   assert.equal(h.config.profiles[0].enabled,true); assert.equal(h.config.profiles[0].groupId,100);
   assert.match(field("目标标签组").textContent,/Development \(1 个标签页\)/);
   h.tabs[1].groupId=100; await h.broadcast();
@@ -427,4 +431,6 @@ test("没有现存标签组时一键建组可用，组模式未关联前启用�
   h.groups.length=0; h.tabs.forEach(tab=>tab.groupId=-1); await h.broadcast();
   assert.equal(h.config.profiles[0].enabled,false); assert.equal(h.config.profiles[0].groupId,null);
   assert.match(field("目标标签组").textContent,/选择标签组/);
+  await act(async()=>h.user.click(toggle));
+  assert.equal(h.config.profiles[0].enabled,true); assert.equal(h.config.profiles[0].groupId,100);
 });

@@ -584,3 +584,46 @@ test("未分组新页不会凭父页或同名标题获得规则，暂停组不�
   const paused=await h.send("read"); assert.equal(paused.config.profiles[0].enabled,false); assert.deepEqual(h.rules,[]);
   await h.send("setting",{id:p.id,key:"enabled",value:true}); assert.deepEqual(h.rules[0].condition.tabIds,[1,3]);
 });
+
+test("浏览器重启自动重连同名同色恢复的标签组（含延迟恢复），未关联组点击启用可自动绑定或建组",async () => {
+  const h=await boot(), p=(await h.send("read")).config.profiles[0];
+  await h.send("createGroup",{id:p.id,tabId:1});
+  assert.equal((await h.send("read")).config.profiles[0].enabled,true);
+
+  const syncRestart=harness();
+  Object.assign(syncRestart.api.storage.local.data,structuredClone(h.api.storage.local.data));
+  syncRestart.groups.splice(0,syncRestart.groups.length,{id:88,title:"Development",color:"blue",windowId:1});
+  syncRestart.tabs[0].groupId=88; syncRestart.tabs[1].groupId=-1;
+  await import("../background.js?sync-restore="+crypto.randomUUID());
+  const restored=await syncRestart.send("read");
+  assert.equal(restored.config.profiles[0].enabled,true);
+  assert.equal(restored.config.profiles[0].groupId,88);
+  assert.deepEqual(syncRestart.rules[0].condition.tabIds,[1]);
+  expectIcon(syncRestart.icons,undefined,true);
+
+  const asyncRestart=harness();
+  Object.assign(asyncRestart.api.storage.local.data,structuredClone(h.api.storage.local.data));
+  asyncRestart.groups.length=0; asyncRestart.tabs.forEach(t=>t.groupId=-1);
+  await import("../background.js?async-restore="+crypto.randomUUID());
+  asyncRestart.api.runtime.onStartup.emit();
+  const cold=await asyncRestart.send("read");
+  assert.equal(cold.config.profiles[0].enabled,false); assert.deepEqual(asyncRestart.rules,[]);
+  asyncRestart.groups.push({id:99,title:"Development",color:"blue",windowId:1});
+  asyncRestart.tabs[0].groupId=99;
+  asyncRestart.api.tabGroups.onCreated.emit(asyncRestart.groups[0]);
+  await eventually(()=>{
+    assert.equal(asyncRestart.rules.length,1);
+    assert.deepEqual(asyncRestart.rules[0].condition.tabIds,[1]);
+  });
+
+  const fresh=harness();
+  Object.assign(fresh.api.storage.local.data,structuredClone(h.api.storage.local.data));
+  fresh.groups.length=0; fresh.tabs.forEach(t=>t.groupId=-1);
+  await import("../background.js?click-enable="+crypto.randomUUID());
+  const beforeClick=await fresh.send("read");
+  assert.equal(beforeClick.config.profiles[0].enabled,false);
+  const afterClick=await fresh.send("setting",{id:p.id,key:"enabled",value:true,tabId:1});
+  assert.equal(afterClick.config.profiles[0].enabled,true);
+  assert.equal(afterClick.config.profiles[0].groupId,100);
+  assert.deepEqual(fresh.rules[0].condition.tabIds,[1]);
+});

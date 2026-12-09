@@ -71,13 +71,23 @@ export function App({ simulate }) {
   }
   const onPage = profile?.tabScope === "group" && profile.enabled && targets(profile, snapshot?.tabs || []).includes(targetId);
   const enabled = profile?.tabScope === "all" ? profile.enabled : onPage;
-  const canEnable = item => item.enabled || item.tabScope === "all" || targets(item, snapshot?.tabs || []).length > 0;
-  const toggleProfile = item => send("setting", { id: item.id, key: "enabled", value: !item.enabled, tabId: targetId });
+  function toggleProfile(item) {
+    if (!item.enabled && item.tabScope === "group" && !targets(item, snapshot?.tabs || []).length) {
+      const allGroups = snapshot?.groups || [], allTabs = snapshot?.tabs || [];
+      if (target && isPage(target) && allGroups.some(g => g.id === target.groupId)) {
+        return send("setting", { id: item.id, key: "groupId", value: target.groupId });
+      }
+      const sameNamed = item.name.trim() ? allGroups.filter(g => g.title.trim() === item.name.trim() && allTabs.some(t => t.groupId === g.id)) : [];
+      if (sameNamed.length === 1) return send("setting", { id: item.id, key: "groupId", value: sameNamed[0].id });
+      if (target && isPage(target)) return send("createGroup", { id: item.id, tabId: target.id });
+    }
+    return send("setting", { id: item.id, key: "enabled", value: !item.enabled, tabId: targetId });
+  }
   const hits = snapshot?.byTab[targetId] || [];
   const banners = [];
   if (profile && Object.hasOwn(snapshot.errors ?? {}, profile.id)) banners.push("此 Profile 已跳过：" + snapshot.errors[profile.id]);
   if (paused) banners.push("全局已暂停，恢复后规则才会生效。");
-  if (profile?.tabScope === "group" && profile.groupId === null) banners.push("选择标签组，或将当前页建组并绑定后启用。");
+  if (profile?.tabScope === "group" && profile.groupId === null) banners.push("点击「启用 Profile」或左侧开关可自动将当前页建组并启用，也可直接选择已有标签组。");
   if (profile?.tabScope === "group" && profile.groupId !== null && target && target.groupId !== profile.groupId) banners.push("当前页不在此 Profile 的标签组内。");
   if (profile && target && isPage(target) && enabled && !paused && !snapshot.errors?.[profile.id] && !hits.some(hit => hit.id === profile.id)) {
     banners.push("当前页暂无匹配规则，请检查 Header 行和域名过滤条件。");
@@ -116,7 +126,7 @@ export function App({ simulate }) {
               {!collapsed && <><span className="truncate">{item.name}</span><span className={"activity-dot " + (snapshot.active.includes(item.id) ? "active" : "")} title={snapshot.active.includes(item.id) ? "有生效规则" : "无生效规则"} /></>}
             </button>
             {!collapsed && <span className="profile-switch"><Switch aria-label={"启用 Profile " + item.name} checked={item.enabled}
-              disabled={!canEnable(item)} onCheckedChange={() => toggleProfile(item)} /></span>}
+              onCheckedChange={() => toggleProfile(item)} /></span>}
             {!collapsed && <MoreMenu label={"操作 " + item.name} className="profile-menu">
               <DropdownMenuItem icon={Pencil} onSelect={() => openProfile("edit", item)}>编辑 Profile</DropdownMenuItem>
               <DropdownMenuItem icon={ArrowUp} disabled={snapshot.config.profiles.indexOf(item) === 0} onSelect={() => send("moveProfile", { id: item.id, delta: -1 })}>上移</DropdownMenuItem>
@@ -146,7 +156,7 @@ export function App({ simulate }) {
               <div className="title-row">
                 <h1 className="min-w-0 flex-1 truncate text-xl font-semibold tracking-tight" title={profile.name}>{profile.name}</h1>
                 <Button onClick={() => openProfile("edit")}><Pencil strokeWidth={1.75} size={14} />编辑</Button>
-                <Button variant={profile.enabled ? "success" : "primary"} disabled={!canEnable(profile)} title={profile.enabled ? "点击暂停此 Profile" : "启用此 Profile"}
+                <Button variant={profile.enabled ? "success" : "primary"} title={profile.enabled ? "点击暂停此 Profile" : "启用此 Profile"}
                   onClick={() => toggleProfile(profile)}>
                   {profile.enabled ? <Check strokeWidth={1.75} size={14} /> : <Play strokeWidth={1.75} size={14} />}
                   {profile.enabled ? "已启用" : "启用 Profile"}

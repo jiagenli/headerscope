@@ -1,6 +1,6 @@
 {
   "name": "headerscope",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Global and tab-group HTTP request & response header manager for Chromium browsers (Manifest V3).",
   "license": "MIT",
   "author": "Reagan",

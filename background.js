@@ -23,15 +23,39 @@ async function inventory() {
     groups:groups.map(({id,title,color,windowId}) => ({id,title,color,windowId}))};
 }
 
-async function loadBook() {
-  const [{epoch:old,book}, {epoch:live}] = await Promise.all([local.get(["epoch","book"]),session.get("epoch")]);
+function restoreGroups(config, ids, tabs, groups) {
+  const remaining = [];
+  for (const id of ids) {
+    const p = config.profiles.find(item => item.id === id);
+    if (!p || p.tabScope !== "group" || p.enabled || p.groupId !== null) continue;
+    const title = p.name.trim();
+    const matches = title ? groups.filter(g => g.title.trim() === title && g.color === p.color && tabs.some(t => t.groupId === g.id)) : [];
+    if (matches.length === 1) { p.groupId = matches[0].id; p.enabled = true; }
+    else remaining.push(id);
+  }
+  return remaining;
+}
+
+async function loadBook(tabs = [], groups = []) {
+  const [{epoch:old,book}, {epoch:live,pendingRestore = []}] = await Promise.all([
+    local.get(["epoch","book"]),
+    session.get(["epoch","pendingRestore"])
+  ]);
   if (book && live && old === live) {
     const normalized = normalizeBook(book);
+    let nextPending = pendingRestore;
+    if (pendingRestore.length) {
+      nextPending = restoreGroups(normalized.current,pendingRestore,tabs,groups);
+      if (nextPending.length !== pendingRestore.length) await session.set({pendingRestore:nextPending});
+    }
     return {book:normalized,epoch:live,migrated:stable(normalized) !== stable(book)};
   }
   const epoch = live || crypto.randomUUID();
-  if (!live) await session.set({epoch});
-  return {book:history(book ? portable(book.current) : undefined),epoch};
+  const candidates = (book?.current?.profiles || []).filter(p => p.tabScope === "group" && p.enabled).map(p => p.id);
+  const fresh = book ? portable(book.current) : undefined;
+  const remaining = fresh ? restoreGroups(fresh,candidates,tabs,groups) : [];
+  await session.set({epoch,pendingRestore:remaining});
+  return {book:history(fresh),epoch};
 }
 // Only cache successful checks, and bound the cache for long-lived sessions.
 const supported = new Set();
@@ -130,9 +154,29 @@ async function badge(tabId, hits, config) {
   }
 }
 async function run(msg = {type:"read"}, event = {}, warnings = []) {
-  let {book,epoch,migrated} = await loadBook();
-  const before = stable(book);
   let {tabs,groups} = await inventory();
+  let {book,epoch,migrated} = await loadBook(tabs,groups);
+  const before = stable(book);
+  if (msg.type !== "read") await session.set({pendingRestore:[]});
+  if (msg.type === "setting" && msg.key === "enabled" && msg.value) {
+    const p = book.current.profiles.find(item => item.id === msg.id);
+    const liveGroup = p && Number.isInteger(p.groupId) && p.groupId >= 0 && groups.some(g => g.id === p.groupId) && tabs.some(t => t.groupId === p.groupId);
+    if (p?.tabScope === "group" && !liveGroup) {
+      let target = tabs.find(t => t.id === msg.tabId);
+      if (!target) {
+        let [activeTab] = await chrome.tabs.query({active:true,lastFocusedWindow:true});
+        if (!activeTab) [activeTab] = await chrome.tabs.query({active:true});
+        target = tabs.find(t => t.id === activeTab?.id) || activeTab;
+      }
+      const usable = /^(https?|wss?):\/\//i.test(target?.url || "");
+      const targetGrouped = usable && Number.isInteger(target.groupId) && target.groupId >= 0 && groups.some(g => g.id === target.groupId);
+      const sameNamed = p.name.trim() ? groups.filter(g => g.title.trim() === p.name.trim() && tabs.some(t => t.groupId === g.id)) : [];
+      if (targetGrouped) msg = {type:"setting",id:p.id,key:"groupId",value:target.groupId};
+      else if (sameNamed.length === 1) msg = {type:"setting",id:p.id,key:"groupId",value:sameNamed[0].id};
+      else if (usable) msg = {type:"createGroup",id:p.id,tabId:target.id};
+      else throw Error("请先切到目标网页标签页再启用标签组规则，或改选「全局生效」");
+    }
+  }
   if (msg.type === "createGroup") {
     const p = book.current.profiles.find(p => p.id === msg.id), target = tabs.find(t => t.id === msg.tabId);
     if (!p || p.tabScope !== "group") throw Error("请先选择跟随标签组");
@@ -165,7 +209,7 @@ async function run(msg = {type:"read"}, event = {}, warnings = []) {
   if (changed || saved !== epoch || migrated) {
     try { await local.set({book,epoch}); }
     catch (e) {
-      const stored = await loadBook();
+      const stored = await loadBook(tabs,groups);
       await syncRules((await availableRules(stored.book.current,tabs)).entries);
       throw e;
     }
