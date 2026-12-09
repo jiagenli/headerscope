@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>HeaderScope</title>
+  <link rel="icon" href="icons/icon32.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="icons/icon32.png" width="32" height="32" alt=""><strong>HeaderScope</strong></div>
+  <div class="tools">
+    <button class="icon" id="undo" title="撤销" aria-label="撤销" disabled>↶</button>
+    <button class="icon" id="redo" title="重做" aria-label="重做" disabled>↷</button>
+    <i></i><button class="icon" id="theme" title="切换明暗主题" aria-label="切换明暗主题">☾</button>
+    <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search" aria-label="搜索 Profile、Header 或域名"></label>
+    <button id="global" disabled></button>
+    <details id="menu"><summary aria-label="更多操作" title="更多操作">⋯</summary>
+      <div class="menu-items">
+        <button id="open-tab">在独立标签页打开 ↗</button>
+        <button id="test-open">测试命中</button>
+        <button id="export">导出 JSON</button><button id="import">导入 JSON</button>
+      </div>
+    </details>
+  </div>
+</header>
+<div class="workspace">
+  <aside><div class="side-head"><b>PROFILES</b><button id="new" class="icon" title="新建 Profile">+</button>
+    <button id="collapse" class="icon" title="折叠或展开侧栏">‹</button></div>
+    <div id="profiles"></div><section id="status"></section>
+  </aside>
+  <main><div id="target"></div><div id="content"></div></main>
+</div>
+<output id="notice" role="status" hidden></output>
+<dialog id="dialog"><form method="dialog" id="form"><h2 id="dialog-title"></h2><div id="fields"></div><output id="dialog-notice" role="status"></output>
+  <div class="dialog-actions"><button type="button" id="cancel">取消</button><button class="primary" value="ok">确定</button></div>
+</form></dialog>
+<dialog id="tester" aria-labelledby="tester-title"><form id="test-form">
+  <h2 id="tester-title">测试命中</h2>
+  <label class="field">请求 URL<input id="test-url" type="url" required></label>
+  <div class="tester-fields"><label>请求类型<select id="test-type"></select></label>
+    <label>方法<select id="test-method"></select></label><label>模拟上下文<select id="test-context"></select></label></div>
+  <pre id="test-result" aria-live="polite"></pre>
+  <div class="dialog-actions"><button type="button" id="test-close">关闭</button><button class="primary">测试命中</button></div>
+</form></dialog>
+<input type="file" accept="application/json,.json" id="file" hidden>
+<datalist id="header-names">
+<option value="X-Environment"></option><option value="X-Api-Key"></option><option value="Authorization"></option>
+<option value="Accept"></option><option value="Accept-Language"></option><option value="Cache-Control"></option>
+<option value="Content-Type"></option><option value="Origin"></option><option value="Access-Control-Allow-Origin"></option>
+<option value="Access-Control-Expose-Headers"></option><option value="User-Agent"></option>
+</datalist>
+<script type="module" src="ui.js"></script>
+</body></html>
+

@@ -1,0 +1,29 @@
+{
+  "name": "headerscope",
+  "version": "1.0.0",
+  "description": "Per-tab HTTP request & response header manager for Chromium browsers (Manifest V3) with automatic child-tab inheritance.",
+  "license": "MIT",
+  "author": "Reagan",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jiagenli/headerscope.git"
+  },
+  "homepage": "https://github.com/jiagenli/headerscope#readme",
+  "bugs": {
+    "url": "https://github.com/jiagenli/headerscope/issues"
+  },
+  "keywords": [
+    "chrome-extension",
+    "manifest-v3",
+    "http-headers",
+    "declarative-net-request",
+    "modheader",
+    "cors",
+    "per-tab",
+    "devtools"
+  ],
+  "scripts": {
+    "test": "node --test"
+  }
+}
