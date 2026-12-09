@@ -1,5 +1,5 @@
 import {compileRules,pageMatches} from "./core/rules-compiler.js";
-import {colors,history,commit,step,edit,prune,inherit,portable,normalizeBook,importConfig} from "./core/state.js";
+import {colors,history,commit,step,edit,prune,portable,normalizeBook,importConfig} from "./core/state.js";
 
 const api = chrome.declarativeNetRequest;
 const local = chrome.storage.local, session = chrome.storage.session;
@@ -18,8 +18,9 @@ const stable = value => JSON.stringify(value, function(_, v) {
     ? Object.fromEntries(Object.keys(v).sort().map(k => [k,v[k]])) : v;
 });
 async function inventory() {
-  const tabs = await chrome.tabs.query({});
-  return tabs.map(({id,title,url}) => ({id,title,url}));
+  const [tabs,groups] = await Promise.all([chrome.tabs.query({}),chrome.tabGroups.query({})]);
+  return {tabs:tabs.map(({id,title,url,groupId,windowId}) => ({id,title,url,groupId,windowId})),
+    groups:groups.map(({id,title,color,windowId}) => ({id,title,color,windowId}))};
 }
 
 async function loadBook() {
@@ -86,12 +87,26 @@ function summary(entries, observed, tab) {
   const page = pageMatches(entries,tab);
   const matches = new Set(page);
   for (const entry of entries) if (observed?.includes(entry.rule.id)) matches.add(entry);
+  return summarize(matches);
+}
+function summarize(entries) {
   const result = new Map();
-  for (const entry of matches) {
+  for (const entry of entries) {
     if (!result.has(entry.profileId)) result.set(entry.profileId,{id:entry.profileId,headers:0});
     result.get(entry.profileId).headers++;
   }
   return [...result.values()];
+}
+async function syncToolbar(snapshot, entries) {
+  let globalHits = [];
+  if (!snapshot.config.paused) {
+    let [activeTab] = await chrome.tabs.query({active:true,lastFocusedWindow:true});
+    if (!activeTab) [activeTab] = await chrome.tabs.query({active:true});
+    globalHits = /^(https?|wss?):\/\//i.test(activeTab?.url || "")
+      ? snapshot.byTab[activeTab.id] || []
+      : summarize(entries.filter(entry => snapshot.config.profiles.some(p => p.id === entry.profileId && p.enabled && p.tabScope === "all")));
+  }
+  await badge(undefined,globalHits,snapshot.config);
 }
 async function badge(tabId, hits, config) {
   try {
@@ -117,22 +132,32 @@ async function badge(tabId, hits, config) {
 async function run(msg = {type:"read"}, event = {}, warnings = []) {
   let {book,epoch,migrated} = await loadBook();
   const before = stable(book);
-  const tabs = await inventory();
+  let {tabs,groups} = await inventory();
+  if (msg.type === "createGroup") {
+    const p = book.current.profiles.find(p => p.id === msg.id), target = tabs.find(t => t.id === msg.tabId);
+    if (!p || p.tabScope !== "group") throw Error("请先选择跟随标签组");
+    if (!/^(https?|wss?):\/\//i.test(target?.url || "")) throw Error("请选择可用的 HTTP 标签页");
+    const groupId = await chrome.tabs.group(target.windowId !== undefined ? {tabIds:[target.id],createProperties:{windowId:target.windowId}} : {tabIds:[target.id]});
+    try { await chrome.tabGroups.update(groupId,{title:p.name,color:p.color}); }
+    catch (error) {
+      try { await chrome.tabs.ungroup([target.id]); } catch (cleanupError) { console.error(cleanupError); }
+      throw error;
+    }
+    ({tabs,groups} = await inventory());
+    msg = {type:"setting",id:p.id,key:"groupId",value:groupId};
+  }
   if (["undo","redo"].includes(msg.type)) book = step(book,msg.type);
   else if (msg.type !== "read") {
     const coalesceKey = msg.type === "row" && ["name","value","comment"].includes(msg.key) &&
       typeof msg.editSession === "string" && msg.editSession.length > 0
       ? JSON.stringify([msg.id,msg.side,msg.row,msg.key,msg.editSession]) : null;
-    const next = msg.type === "import" ? await prepareImport(msg.json,warnings) : edit(book.current,msg,tabs);
+    const next = msg.type === "import" ? await prepareImport(msg.json,warnings) : edit(book.current,msg,tabs,groups);
     if (msg.type === "pattern" && msg.mode === "regex" && msg.value) await requireRegex(msg.value);
     book = commit(book,next,coalesceKey);
   }
-  if (event.child) {
-    for (const config of [...book.past,book.current,...book.future]) inherit(config,tabs,event.child);
-  }
-  for (const config of [...book.past,book.current,...book.future]) prune(config,tabs);
+  for (const config of [...book.past,book.current,...book.future]) prune(config,tabs,groups);
   const {entries,errors} = await availableRules(book.current,tabs);
-  if ((msg.type === "tab" && msg.enabled || msg.type === "setting" && msg.key === "enabled" && msg.value)
+  if ((msg.type === "setting" && (msg.key === "enabled" && msg.value || msg.key === "groupId" && msg.value !== null))
       && Object.hasOwn(errors,msg.id)) throw Error(errors[msg.id]);
   await syncRules(entries);
   const {epoch:saved} = await local.get("epoch");
@@ -156,16 +181,15 @@ async function run(msg = {type:"read"}, event = {}, warnings = []) {
   if (savedHits?.signature !== signature || stable(savedHits.hits) !== stable(hits)) {
     await session.set({observations:{signature,hits}});
   }
-  const snapshot = {config:book.current,tabs,errors,canUndo:!!book.past.length,canRedo:!!book.future.length,
+  const snapshot = {config:book.current,tabs,groups,errors,canUndo:!!book.past.length,canRedo:!!book.future.length,
     active:[...new Set(entries.map(e => e.profileId))], byTab:{}};
-  // New tabs inherit an inactive default until their own rules have been evaluated.
-  if (!view || view.snapshot.config.paused !== book.current.paused) await badge(undefined,[],book.current);
   await Promise.all(tabs.map(async t => {
     const matches = summary(entries,hits[t.id],t);
     snapshot.byTab[t.id] = matches;
     if (!view || stable(view.snapshot.byTab[t.id]) !== stable(matches) ||
         changed) await badge(t.id,matches,book.current);
   }));
+  await syncToolbar(snapshot,entries);
   view = {snapshot,entries,signature,hits};
   broadcast({snapshot});
   return snapshot;
@@ -203,15 +227,19 @@ chrome.runtime.onMessage.addListener((msg,_sender,respond) => {
   }).then(respond,e => respond({error:e.message}));
   return true;
 });
-chrome.tabs.onCreated.addListener(t => refresh({child:{tabId:t.id,openerTabId:t.openerTabId}}));
-chrome.webNavigation.onCreatedNavigationTarget.addListener(d => refresh({child:d}));
+chrome.tabs.onCreated.addListener(() => refresh());
 chrome.tabs.onUpdated.addListener((id,c) => {
-  if ("url" in c || c.status === "loading") refresh({clearTab:id});
+  if ("url" in c || "groupId" in c || c.status === "loading") refresh({clearTab:id});
   else if ("title" in c) refresh();
 });
 chrome.tabs.onRemoved.addListener(() => refresh());
+chrome.tabs.onActivated.addListener(() => refresh());
+chrome.windows?.onFocusChanged?.addListener(() => refresh());
 chrome.tabs.onReplaced.addListener(() => refresh());
 for (const event of [chrome.tabs.onAttached,chrome.tabs.onDetached,chrome.runtime.onStartup,chrome.runtime.onInstalled]) {
+  event.addListener(() => refresh());
+}
+for (const event of [chrome.tabGroups.onCreated,chrome.tabGroups.onUpdated,chrome.tabGroups.onRemoved]) {
   event.addListener(() => refresh());
 }
 function observable(v, tabId, ruleId) {
@@ -232,6 +260,7 @@ api.onRuleMatchedDebug?.addListener(({request,rule}) => {
     const matches = summary(view.entries,view.hits[tabId],tab);
     view.snapshot.byTab[tabId] = matches;
     await badge(tabId,matches,view.snapshot.config);
+    await syncToolbar(view.snapshot,view.entries);
     broadcast({snapshot:view.snapshot});
   }).catch(e => console.error(e));
 });

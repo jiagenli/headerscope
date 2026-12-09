@@ -2,14 +2,14 @@
   "manifest_version": 3,
   "minimum_chrome_version": "111",
   "name": "HeaderScope",
-  "version": "1.0.1",
-  "description": "按标签页独立启用或全局管理 HTTP 请求头和响应头。",
+  "version": "1.1.0",
+  "description": "全局或跟随标签组管理 HTTP 请求头和响应头。",
   "permissions": [
     "declarativeNetRequest",
+    "declarativeNetRequestFeedback",
     "storage",
     "tabs",
-    "webNavigation",
-    "declarativeNetRequestFeedback"
+    "tabGroups"
   ],
   "host_permissions": [
     "<all_urls>"

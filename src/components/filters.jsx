@@ -1,11 +1,9 @@
-import { Plus, X } from "lucide-react";
+import { X } from "lucide-react";
 import { resourceTypes, requestMethods, validatePattern } from "../../core/filters.js";
 import { domainOf } from "../../core/rules-compiler.js";
-import { isPage } from "../use-extension.js";
 import { Button, IconButton } from "./ui/button.jsx";
 import { Input } from "./ui/input.jsx";
 import { Choice } from "./ui/select.jsx";
-import { Switch } from "./ui/switch.jsx";
 
 function Chip({ children, remove, label = children }) {
   return <span className="inline-flex max-w-full items-center gap-1 rounded-md border bg-muted py-0.5 pl-2 text-xs">
@@ -34,7 +32,7 @@ function ChoiceCard({ title, field, allowed, presets, profile, setting }) {
     </div>
   </Card>;
 }
-export function Filters({ profile, tabs, target, send, notify, draft, changeDraft, clearDraft }) {
+export function Filters({ profile, target, send, notify, draft, changeDraft, clearDraft }) {
   const setting = (key, value) => send("setting", { key, value });
   const pattern = draft ?? { mode: profile.urlMode, value: profile.urlPattern };
   async function savePattern() {
@@ -47,19 +45,7 @@ export function Filters({ profile, tabs, target, send, notify, draft, changeDraf
     return send("domain", { key, value, add: true });
   }
   return <section className="space-y-4" aria-label="Filters">
-    <Pills label="生效范围" options={[["按标签页独立启用（推荐）", "selected"], ["全局所有标签页", "all"]]}
-      selected={value => value === profile.tabScope} choose={value => setting("tabScope", value)} />
     <div className="grid grid-cols-2 gap-3">
-      <Card title="已启用标签页（Tabs）" className="col-span-full">
-        <div className="mb-2 flex flex-wrap gap-1.5">{profile.tabIds.map(id => <Chip key={id} label={"Tab #" + id}
-          remove={() => send("tab", { tabId: id, enabled: false })}>{tabs.find(tab => tab.id === id)?.title || "Tab"} #{id}</Chip>)}</div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Button disabled={profile.tabScope !== "selected" || !isPage(target)} onClick={() => send("tab", { tabId: target.id, enabled: true })}><Plus strokeWidth={1.75} size={14} />添加当前页</Button>
-          <label className="flex items-center gap-2 text-xs">
-            <Switch checked={profile.inheritChildTabs} onCheckedChange={value => setting("inheritChildTabs", value)} />自动继承新开子标签页
-          </label>
-        </div>
-      </Card>
       {[
         ["requestDomains", "目标接口域名（Request domains）"],
         ["excludedRequestDomains", "排除目标域名（Exclude domains）"],

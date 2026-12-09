@@ -31,7 +31,8 @@ export function compileHeader(row, side) {
 }
 
 export function targets(profile, tabs) {
-  return [...new Set(tabs.filter(t => profile.tabIds.includes(t.id)).map(t => t.id))];
+  if (!Number.isInteger(profile.groupId) || profile.groupId < 0) return [];
+  return [...new Set(tabs.filter(t => t.groupId === profile.groupId).map(t => t.id))];
 }
 
 // Earlier profiles take priority. Within a profile the first matching row wins
@@ -51,7 +52,7 @@ export function compileRules(config, tabs) {
       validatePattern(mode,pattern);
       if (pattern) condition[mode === "regex" ? "regexFilter" : "urlFilter"] = pattern;
     } catch { continue; }
-    if (p.tabScope === "selected") {
+    if (p.tabScope === "group") {
       const ids = targets(p, tabs);
       if (!ids.length) continue;
       condition.tabIds = ids;

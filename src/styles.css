@@ -75,7 +75,7 @@ html[data-theme="dark"] {
 .profile-dot { width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; }
 .activity-dot { width: 5px; height: 5px; border-radius: 50%; margin-left: auto; flex-shrink: 0; background: var(--quiet); }
 .activity-dot.active { background: var(--success); }
-.profile-menu { position: absolute; right: 3px; top: 3px; width: 28px; height: 32px; background: var(--surface); opacity: 0; }
+.profile-menu { position: absolute; right: 37px; top: 3px; width: 28px; height: 32px; background: var(--surface); opacity: 0; }
 .profile-item:hover .profile-menu, .profile-item:focus-within .profile-menu, .profile-menu[data-state="open"] { opacity: 1; }
 .profile-item:hover .profile-button, .profile-item:focus-within .profile-button { padding-right: 33px; }
 .target-status { border: 1px solid var(--border); border-radius: 9px; background: var(--surface); padding: 11px 9px; margin-top: 10px; overflow: hidden; }
@@ -86,6 +86,17 @@ html[data-theme="dark"] {
 .main-content { width: 100%; padding: 18px; margin: 0 auto; }
 .editor .main-content { max-width: 1260px; padding: 28px 32px 48px; }
 .title-row { display: flex; align-items: center; gap: 8px; height: 34px; }
+.scope-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.scope-pills { display: inline-flex; height: 32px; padding: 2px; gap: 2px; border: 1px solid var(--border); border-radius: 9px; background: var(--muted); }
+.scope-pills > button { height: 26px; border-radius: 6px; padding: 0 8px; color: var(--secondary); }
+.scope-row > button { height: 32px; }
+.scope-row .group-picker { min-width: 196px; max-width: 250px; width: auto; }
+.scope-pills > button[aria-pressed="true"] { color: var(--primary); background: var(--surface); box-shadow: 0 1px 3px #0f172a18; }
+.profile-item { display: flex; align-items: center; }
+.profile-button { min-width: 0; flex: 1; }
+.profile-switch { flex-shrink: 0; margin-right: 6px; }
+.header-value-hint { grid-column: 2 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 4px 7px; border-radius: 5px; background: #fef3c7; color: #92400e; font-size: 10px; line-height: 1.5; }
+html[data-theme="dark"] .header-value-hint { background: #422e13; color: #fcd58a; }
 .target-picker { display: flex; align-items: center; gap: 14px; margin-bottom: 24px; }
 .target-picker > button { flex: 1; max-width: 640px; }
 .tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--border); margin-top: 14px; }

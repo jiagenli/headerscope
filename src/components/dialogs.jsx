@@ -61,7 +61,7 @@ export function ActionDialog({ model, close, send }) {
       {paste ? <textarea required aria-label="Raw HTTP 或 cURL" placeholder="Cache-Control: no-cache" rows={7}
         className="w-full rounded-md border bg-surface p-3 font-mono text-xs" value={text} onChange={event => setText(event.target.value)} />
         : <p className="whitespace-pre-wrap text-xs leading-relaxed text-secondary">{report ? model.text : model.type === "import" ?
-          "将替换现有配置。按标签页模式需重新启用，全局模式保留文件中的启停状态。" : model.name}</p>}
+          "将替换现有配置。标签组模式需重新选组，全局模式保留文件中的启停状态。" : model.name}</p>}
       <div className="dialog-actions">{!report && <Button onClick={close}>取消</Button>}
         <Button type="submit" variant={report ? "outline" : "primary"} disabled={busy}>{report ? "关闭" : "确定"}</Button>
       </div>

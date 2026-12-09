@@ -17,7 +17,7 @@ test("单个带版本的 ModHeader Profile 映射备注、角标及两侧行",()
 test("批量导入保持顺序，所有 Profile 均无绑定、无全局规则",() => {
   const cfg = read(Array.from({length:20},(_,i) => ({title:String(i),enabled:true,tabScope:"all",headers:[{name:"X-Test",value:"x"}]})));
   assert.equal(cfg.profiles[19].name,"19");
-  assert.ok(cfg.profiles.every(p => !p.enabled && p.tabScope === "selected" && !p.tabIds.length));
+  assert.ok(cfg.profiles.every(p => !p.enabled && p.tabScope === "all" && p.groupId === null));
   assert.deepEqual(compileRules(cfg,[{id:1}]),[]);
 });
 test("脏行和坏 Profile 可跳过，值中 CRLF 与控制字符清洗",() => {
@@ -41,20 +41,20 @@ test("真实 v1 字段集通过存储、历史与原生导入迁移",() => {
     for (const k of ["urlMode","urlPattern","excludedRequestDomains","requestMethods","resourceTypes","badge"]) delete item[k];
     for (const row of [...item.requestHeaders,...item.responseHeaders]) delete row.comment;
   }
-  p.tabIds=[1]; p.enabled=true;
+  p.tabScope="selected"; p.tabIds=[1]; p.inheritChildTabs=true; p.enabled=true;
   const book = normalizeBook({past:[v1],current:v1,future:[v1]});
   for (const cfg of [book.current,...book.past,...book.future]) {
-    assert.equal(cfg.profiles[0].id,p.id); assert.deepEqual(cfg.profiles[0].tabIds,[1]);
+    assert.equal(cfg.profiles[0].id,p.id); assert.equal(cfg.profiles[0].groupId,null); assert.equal(cfg.profiles[0].tabScope,"group"); assert.equal(cfg.profiles[0].enabled,false);
     assert.equal(cfg.profiles[0].requestHeaders[0].comment,""); assert.equal(cfg.profiles[0].urlMode,"wildcard");
   }
   assert.deepEqual(normalizeBook(book),book);
-  assert.deepEqual(read({version:1,config:v1}).profiles[0].tabIds,[]);
+  assert.equal(read({version:1,config:v1}).profiles[0].groupId,null);
 });
-test("v2 原生往返保留过滤器、备注、角标与排序",() => {
+test("v3 原生往返保留过滤器、备注、角标与排序",() => {
   const config=defaults(), p=config.profiles[0];
   Object.assign(p,{badge:"Dev",urlMode:"regex",urlPattern:"/test",excludedRequestDomains:["auth.example.org"],resourceTypes:["image"],requestMethods:["get"]});
   p.requestHeaders[0].comment="备注";
-  assert.equal(JSON.parse(exportConfig(config)).version,2);
+  assert.equal(JSON.parse(exportConfig(config)).version,3);
   assert.deepEqual(importConfig(exportConfig(config)),config);
 });
 for (const [name,source,expected] of [

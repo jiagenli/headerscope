@@ -1,7 +1,7 @@
 <div align="center">
   <img src="icons/icon128.png" alt="HeaderScope" width="76" height="76">
   <h1>HeaderScope</h1>
-  <p><strong>Per-tab HTTP request &amp; response header manager for Chromium browsers.</strong></p>
+  <p><strong>Global and tab-group HTTP request &amp; response header manager for Chromium browsers.</strong></p>
   <p>
     <a href="https://github.com/jiagenli/headerscope/releases/latest"><img src="https://img.shields.io/github/v/release/jiagenli/headerscope?color=2563eb&label=release" alt="Latest Release"></a>
     <a href="https://github.com/jiagenli/headerscope/actions/workflows/ci.yml"><img src="https://github.com/jiagenli/headerscope/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -18,25 +18,22 @@
 
 ## Why HeaderScope
 
-Most HTTP header extensions apply rules globally across the entire browser. When you test multiple environments side by side (for example, comparing two staging backends or feature branches that share the same domain and login cookies), toggling a profile in one tab silently mutates every other open tab. Conversely, raw `declarativeNetRequest` rule editors that filter by static `tabIds` break as soon as a link opens in a new tab (`target="_blank"` or `window.open`).
+**HeaderScope has two scopes: All tabs and Follow tab group.** New profiles are enabled globally: add a valid header and it applies immediately. Built-in examples and ModHeader imports start paused.
 
-**HeaderScope** makes per-tab scoping the default workflow:
+When you need separate environments, associate each profile with one native browser tab group. Its colored tab strip makes the environment visible even when several pages have the same title. HeaderScope derives rule targets from current group membership: moving a page into or out of the group updates its rules automatically. New pages that belong to the group also match. Pages outside the group do not acquire rules from their opener.
 
-- Enable a profile on **Tab A**, enable a different profile on **Tab B**, and keep **Tab C** untouched in the same browser window while sharing your existing login session.
-- Newly opened child tabs automatically inherit their opener tab's active profile across multi-hop navigation.
-- When all bound tabs close, the profile compiles to **zero rules** instead of falling back to global scope.
-- The toolbar icon lights up **blue** with a custom badge on active tabs and dims to **slate-gray** on unbound tabs or when globally paused.
+An unassociated or empty group installs **zero rules**, never global rules. The toolbar icon lights up **blue** on matching pages and dims to **slate-gray** elsewhere or when globally paused.
 
 ## Features
 
 | Capability | Details |
 | :--- | :--- |
-| **One-Click Per-Tab Scoping** | Toggle a profile on or off for the current tab with a single click. Switch to global `All tabs` mode in `Filters` only when you explicitly want browser-wide rules. |
-| **Auto Child-Tab Inheritance** | Tracks `tabs.onCreated` (`openerTabId`) and `webNavigation.onCreatedNavigationTarget` (`sourceTabId`) so child tabs inherit active profiles automatically. Configurable per profile. |
+| **Global or Follow Tab Group** | Enable/pause a profile using the main button or sidebar switch. Use the visible scope pills to choose `全局生效` or `跟随标签组`. Select a group by color, title and tab count, or create and bind a group from the current page. |
+| **Live Browser Group Membership** | Rules follow each tab's current native group. Drag pages between groups or open a page in a group to update its headers. Closing the group clears its association and rules. |
 | **Smart `cURL` &amp; Raw Paste** | Paste multi-line `Name: Value` headers or an entire `curl ... -H 'Key: Value' --header "Key2: Value2"` command into the bulk dialog (or directly into an empty header name field) to split into rows. |
 | **Precision MV3 Filters** | Combine request domains, excluded domains (`excludedRequestDomains`), initiator domains, URL wildcards (`*/api/v1/*`, `\|\|api.example.com^`), RE2-validated regexes, resource types (`XHR/Fetch only`, `Documents only`), and HTTP methods (`GET`, `POST`, etc.). |
 | **Built-in Rule Match Tester** | Chrome DevTools *Copy as cURL* omits headers injected at the network layer by `declarativeNetRequest`. The built-in tester simulates resolved header mutations in a Web Worker and cross-checks matched rule IDs against Chrome's native `declarativeNetRequest.testMatchOutcome`. |
-| **ModHeader Migration** | Import ModHeader JSON exports (single profile or profile array) alongside native backups. Imported profiles remain paused by default so large imports never pollute active tabs unexpectedly. |
+| **ModHeader Migration** | Import ModHeader JSON exports (single profile or profile array) alongside native backups. ModHeader imports remain paused in global mode. Native backups preserve their saved global enable state; group-scoped backups require selecting a group again. |
 | **Modern UI &amp; Zero Telemetry** | React, Tailwind CSS v4, Radix controls and Lucide icons, bundled locally with Vite. No accounts, analytics or remote UI assets. |
 
 ## Installation
@@ -45,11 +42,11 @@ Most HTTP header extensions apply rules globally across the entire browser. When
 
 No Git, Node.js, or command line required:
 
-1. Download **`headerscope-v1.0.1.zip`** from the [**Latest Release**](https://github.com/jiagenli/headerscope/releases/latest) page and unzip it into a permanent folder (so the folder stays on disk while you use the extension).
+1. Download **`headerscope-v1.1.0.zip`** from the [**Latest Release**](https://github.com/jiagenli/headerscope/releases/latest) page and unzip it into a permanent folder (so the folder stays on disk while you use the extension).
 2. Open `chrome://extensions` in Google Chrome, Microsoft Edge, Brave, or any Chromium-based browser (Chrome 111+).
 3. Enable **Developer mode** in the top-right corner.
-4. Click **Load unpacked** and select the unzipped `headerscope-v1.0.1` folder (or drag the unzipped folder directly onto the `chrome://extensions` page).
-5. Pin **HeaderScope** to your browser toolbar so you can see per-tab active/dimmed icon states at a glance.
+4. Click **Load unpacked** and select the unzipped `headerscope-v1.1.0` folder (or drag the unzipped folder directly onto the `chrome://extensions` page).
+5. Pin **HeaderScope** to your browser toolbar so you can see current-page active/dimmed icon states at a glance.
 
 ### Option 2: From Source (For Contributors)
 
@@ -74,8 +71,15 @@ Load the built `headerscope` folder via `chrome://extensions` → **Load unpacke
      -H 'Authorization: Bearer eyJhbGci...' \
      -H 'X-Environment: staging-blue'
    ```
-4. Click **▶ 在当前页启用 (Enable on current tab)** in the top-right corner of the profile panel.
-5. Refresh the page or trigger an API call. The toolbar icon turns **blue** with the profile badge, while all other tabs remain gray and unaffected.
+4. New profiles are already enabled with **全局生效 (All tabs)** selected. For a built-in example, click **▶ 启用 Profile (Enable profile)**. The main button and sidebar switch pause/resume the whole profile.
+5. Refresh the page or trigger an API call. Valid headers apply globally and the toolbar icon turns **blue** with the profile badge.
+6. To isolate an environment, click **跟随标签组 (Follow tab group)** above the header editor. If the current web page already belongs to a group and the profile has no association, that group is selected automatically. Otherwise, select an existing group or click **+ 将当前页建组并绑定 (Group current page and bind)**. The new group uses the profile's name and color, and the profile is enabled automatically.
+
+The group selector lists all current browser groups with their colors, names and member counts. An unnamed group uses a color label such as `未命名蓝组 (2 个标签页)`. Selecting a group enables the profile; clearing the selection disables it. Pausing retains its association. Switching scopes preserves the enable state when a valid group exists; an unassociated group stays disabled.
+
+Only actual group membership determines targeting. If a newly opened page is not placed in the group by the browser, drag it into the group. Closing the group or removing its last member clears the association and disables the profile. Browser restarts and native JSON imports also clear group associations so runtime group IDs cannot bind to unrelated groups. Old `selected` configurations migrate safely to an unassociated, paused group profile. Native exports use schema version 3 and accept version 1/2 backups.
+
+A header Value containing non-ASCII characters shows a gentle amber warning without blocking save. For an ASCII token followed by a Chinese annotation and an empty Comment, **拆分中文到备注 (Move Chinese annotation to Comment)** splits the two fields in one undoable action.
 
 ### Toolbar Icon States
 
@@ -84,7 +88,10 @@ Load the built `headerscope` folder via `chrome://extensions` → **Load unpacke
 | **1 profile active on current tab** | Bright Blue | Custom 1–4 char badge (or first 2 chars of profile name); tooltip shows profile name and active header count |
 | **Multiple profiles active on tab** | Bright Blue | Count of active profiles (e.g. `2`); tooltip lists each profile |
 | **No rules active on current tab** | Dim Slate-Gray | Empty badge; tooltip indicates inactive on current tab |
+| **Editor or browser internal page, with valid global rules enabled** | Bright Blue | Shows enabled global profiles and their compiled header counts; group-only profiles do not light this state |
 | **Globally paused** | Dim Slate-Gray | Empty badge across all tabs; tooltip indicates globally paused |
+
+The global toolbar action mirrors the active web tab on tab activation and window focus changes, including Chromium browsers that render the global action instead of per-tab icons.
 
 ### Precision Filtering Tips
 
@@ -110,11 +117,11 @@ Load the built `headerscope` folder via `chrome://extensions` → **Load unpacke
 
 | Path | Responsibility |
 | :--- | :--- |
-| `manifest.json` | Manifest V3 entry point, permissions (`declarativeNetRequest`, `storage`, `tabs`, `webNavigation`, `declarativeNetRequestFeedback`), and active/inactive icon declarations |
-| `background.js` | Serialized `updateSessionRules` synchronization, session-epoch tracking (`storage.session` + `storage.local`), child-tab inheritance listeners, and per-tab icon/badge updates |
+| `manifest.json` | Manifest V3 entry point, permissions (`declarativeNetRequest`, `declarativeNetRequestFeedback`, `storage`, `tabs`, `tabGroups`), and active/inactive icon declarations |
+| `background.js` | Serialized `updateSessionRules` synchronization, session-epoch tracking (`storage.session` + `storage.local`), native tab-group membership listeners, and active-tab/global toolbar icon and badge synchronization |
 | `core/state.js` | Immutable profile model, bounded Undo/Redo history with per-field edit coalescing, schema normalization, and native / ModHeader JSON import &amp; export |
 | `core/filters.js` | Wildcard (`*`, `\|\|`, `^`, `\|`) and RE2 regex validation, domain boundary matching, and condition evaluation |
-| `core/rules-compiler.js` | Pure compiler mapping profiles and live tabs into valid DNR rules + deterministic request/response header conflict simulator |
+| `core/rules-compiler.js` | Pure compiler mapping profiles and current group members into valid DNR rules + deterministic request/response header conflict simulator |
 | `core/paste.js` | Literal shell tokenizer for `curl -H / --header` commands, raw HTTP header parser, and standard header presets (`No-Cache`, `X-Request-ID`, `CORS *`) |
 | `src/use-extension.js`, `src/components/draft-input.jsx` | Extension snapshot subscription and local input drafts with stable focus and per-field Undo coalescing |
 | `index.html`, `src/`, `build/` | 780×560 popup and full-tab editor UI with Light &amp; Dark themes |
@@ -132,7 +139,7 @@ npm test
 npm run pack
 ```
 
-The test suite covers DNR schema invariants, RFC 7230 header token &amp; CRLF validation, multi-tab isolation, multi-hop child-tab inheritance, session-epoch restart safety, priority conflict resolution, ModHeader &amp; `cURL` parsers, Chromium focus/click event ordering, and raw PNG RGBA pixel decoding.
+The test suite covers DNR schema invariants, RFC 7230 header token &amp; CRLF validation, group membership and isolation, group creation/colors, empty-group safety, legacy migration, session-epoch restart safety, priority conflict resolution, ModHeader &amp; `cURL` parsers, Chromium focus/click event ordering, and raw PNG RGBA pixel decoding.
 
 To regenerate all icon assets from source using only the Python 3 standard library:
 

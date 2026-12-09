@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, ChevronDown, ClipboardPaste, Plus, Sparkles, Trash2 } from "lucide-react";
 import { canAppend, compileHeader, validName, validValue } from "../../core/rules-compiler.js";
 import { parseHeaders } from "../../core/paste.js";
+import { hasNonAscii, splitValueComment } from "../../core/header-value.js";
 import { Button, IconButton } from "./ui/button.jsx";
 import { Badge } from "./ui/badge.jsx";
 import { Choice } from "./ui/select.jsx";
@@ -42,6 +43,11 @@ function HeaderRow({ row, index, count, side, send, notify }) {
       <IconButton size="mini" icon={ArrowDown} label="下移 Header" disabled={index === count - 1} onClick={() => send("moveRow", { side, row: row.id, delta: 1 })} />
       <IconButton size="mini" icon={Trash2} label="删除 Header" className="hover:text-danger" onClick={() => send("removeRow", { side, row: row.id })} />
     </div>
+    {row.operation !== "remove" && hasNonAscii(row.value) && <div className="header-value-hint" role="note">
+      <span>提示：Value 中包含非 ASCII 字符（如中文说明），部分网关可能拒绝请求</span>
+      {splitValueComment(row.value,row.comment) && <Button variant="ghost" className="h-6 shrink-0 px-1 text-[10px]"
+        onClick={() => send("splitValueComment", { side, row: row.id })}>拆分中文到备注</Button>}
+    </div>}
   </div>;
 }
 

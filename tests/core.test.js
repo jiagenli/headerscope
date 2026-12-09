@@ -1,20 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {compileRules,compileHeader,domainOf,canAppend,validName,pageMatches,resourceTypes} from "../core/rules-compiler.js";
-import {defaults,header,profile,inherit,edit,prune,history,commit,step,exportConfig,importConfig,normalize,normalizeBook} from "../core/state.js";
+import {defaults,header,profile,edit,prune,history,commit,step,exportConfig,importConfig,normalize,normalizeBook} from "../core/state.js";
 
-const tabs = [{id:1,url:"https://app.example.cn"},{id:2,url:"https://app.test"},{id:3,url:"https://app.test"}];
+const tabs = [{id:1,url:"https://app.example.cn",groupId:7},{id:2,url:"https://app.test",groupId:7},{id:3,url:"https://app.test",groupId:7}];
 function setup() {
   const c = defaults(), p = c.profiles[0];
-  p.enabled = true; p.tabIds = [1,2,3,3,99];
+  p.enabled = true; p.tabScope = "group"; p.groupId = 7;
   return {c,p};
 }
+const groups = [{id:7,title:"Test",color:"blue"}];
 const compiled = (c,live=tabs) => compileRules(c,live).map(e => e.rule);
 
 test("首次安装两个示例均暂停，规则数为零",() => {
   const c = defaults();
   assert.equal(c.profiles.length,2);
-  assert.ok(c.profiles.every(p => !p.enabled && p.inheritChildTabs));
+  assert.ok(c.profiles.every(p => !p.enabled && p.tabScope === "all" && p.groupId === null));
   assert.deepEqual(compiled(c),[]);
 });
 test("多 Profile 独立启停和全局暂停",() => {
@@ -30,7 +31,7 @@ test("限定标签页去重，全部关闭后绝不扩大作用域",() => {
   assert.deepEqual(compiled(c)[0].condition.tabIds,[1,2,3]);
   assert.deepEqual(compiled(c,[{id:7}]),[]);
   assert.deepEqual(compiled(c,[]),[]);
-  prune(c,[]); assert.equal(c.profiles[0].tabScope,"selected"); assert.deepEqual(compiled(c),[]);
+  prune(c,[],[]); assert.equal(c.profiles[0].tabScope,"group"); assert.deepEqual(compiled(c),[]);
 });
 test("条件数组均非空，显式涵盖顶层导航和各类子资源",() => {
   const {c,p} = setup(); p.tabScope = "all";
@@ -65,14 +66,14 @@ test("Remove 不带 value，非法 token 或换行值不进入 DNR",() => {
   assert.ok(validName("x!#$%&'*+-.^_\x60|~12"));
   for (const value of ["a\r","b\n","\0z"]) assert.equal(compileHeader({...r,operation:"set",value},"requestHeaders"),null);
 });
-test("openerTabId 与 sourceTabId 继承幂等，可多跳且可关闭自动继承",() => {
-  const {c,p} = setup();
-  for (const key of ["openerTabId","sourceTabId"]) inherit(c,tabs,{[key]:1,tabId:4});
-  assert.equal(p.tabIds.filter(x => x === 4).length,1);
-  inherit(c,[...tabs,{id:4}],{sourceTabId:4,tabId:5});
-  assert.ok(p.tabIds.includes(5));
-  p.inheritChildTabs = false; inherit(c,tabs,{sourceTabId:1,tabId:6}); assert.ok(!p.tabIds.includes(6));
-  p.inheritChildTabs = true; inherit(c,tabs,{sourceTabId:42,tabId:6}); assert.ok(!p.tabIds.includes(6));
+test("组内新页直接匹配，移出立即失配，同名 Tab 按 groupId 区分",() => {
+  const {c} = setup();
+  const live=[...structuredClone(tabs),{id:4,title:"Same",groupId:7},{id:5,title:"Same",groupId:8}];
+  assert.deepEqual(compiled(c,live)[0].condition.tabIds,[1,2,3,4]);
+  live[0].groupId=-1;
+  assert.deepEqual(compiled(c,live)[0].condition.tabIds,[2,3,4]);
+  live[4].groupId=7;
+  assert.deepEqual(compiled(c,live)[0].condition.tabIds,[2,3,4,5]);
 });
 
 test("Undo、Redo、分叉和历史容量",() => {
@@ -87,9 +88,9 @@ test("Undo、Redo、分叉和历史容量",() => {
 test("导出导入验证、清除临时 ID、保留选择范围与草稿",() => {
   const {c,p} = setup(); p.requestHeaders.push(header());
   const round = importConfig(exportConfig(c));
-  assert.deepEqual(round.profiles[0],{...p,enabled:false,tabIds:[]}); assert.deepEqual(compiled(round),[]);
+  assert.deepEqual(round.profiles[0],{...p,enabled:false,groupId:null}); assert.deepEqual(compiled(round),[]);
   const payload = JSON.parse(exportConfig(c));
-  payload.config.profiles[0].tabIds = [1]; assert.deepEqual(importConfig(JSON.stringify(payload)).profiles[0].tabIds,[]);
+  payload.config.profiles[0].groupId = 7; assert.equal(importConfig(JSON.stringify(payload)).profiles[0].groupId,null);
   for (const mutate of [x=>x.version++,x=>x.config.profiles.push(x.config.profiles[0]),
     x=>x.config.profiles[0].tabScope="oops",x=>x.config.profiles[0].requestDomains=["/"],
     x=>x.config.profiles[0].requestHeaders[0].value="a\r\nb"]) {
@@ -157,70 +158,84 @@ test("切换编辑会话、执行其他动作或 Undo 后的分叉会拆分历�
   assert.deepEqual(step(branch,"undo").current,initial);
 });
 
-test("单页启用幂等，停用一个页面不影响其他页面，最后一个停用后规则归零",() => {
-  let c = defaults(); const id = c.profiles[0].id;
-  const set = (tabId,enabled) => { c = edit(c,{type:"tab",id,tabId,enabled},tabs); };
-  set(1,true); set(1,true); set(2,true);
-  assert.deepEqual(c.profiles[0].tabIds,[1,2]); assert.equal(c.profiles[0].enabled,true);
-  set(1,false); assert.deepEqual(compiled(c)[0].condition.tabIds,[2]);
-  set(2,false); assert.equal(c.profiles[0].enabled,false); assert.equal(c.profiles[0].tabScope,"selected");
-  assert.deepEqual(compiled(c),[]);
-  assert.throws(() => edit(c,{type:"tab",id,tabId:9,enabled:true},tabs),/HTTP/);
-  assert.throws(() => edit(c,{type:"tab",id,tabId:1,enabled:true},[{id:1,url:"chrome://extensions"}]),/HTTP/);
-  assert.throws(() => edit(c,{type:"setting",id,key:"enabled",value:true},tabs),/未知设置/);
-});
-
-test("切换全局需要显式启用，切回单页恢复已选目标，重复选择作用域不改变启停",() => {
-  let c = defaults(); const id = c.profiles[0].id;
-  c = edit(c,{type:"tab",id,tabId:1,enabled:true},tabs);
-  c = edit(c,{type:"setting",id,key:"tabScope",value:"all"},tabs);
+test("选择一个标签组即绑定并启用，暂停保留关联，非法和空组拒绝绑定",() => {
+  let c=defaults(); const id=c.profiles[0].id;
+  c=edit(c,{type:"setting",id,key:"tabScope",value:"group"},tabs,groups);
   assert.equal(c.profiles[0].enabled,false); assert.deepEqual(compiled(c),[]);
-  c = edit(c,{type:"setting",id,key:"enabled",value:true},tabs);
-  assert.ok(!("tabIds" in compiled(c)[0].condition));
-  c = edit(c,{type:"setting",id,key:"tabScope",value:"all"},tabs);
-  assert.equal(c.profiles[0].enabled,true);
-  c = edit(c,{type:"setting",id,key:"tabScope",value:"selected"},tabs);
-  assert.deepEqual(compiled(c)[0].condition.tabIds,[1]);
+  assert.throws(()=>edit(c,{type:"setting",id,key:"enabled",value:true},tabs,groups),/标签组/);
+  for (const value of [-1,"7",8]) assert.throws(()=>edit(c,{type:"setting",id,key:"groupId",value},tabs,groups),/标签组/);
+  c=edit(c,{type:"setting",id,key:"groupId",value:7},tabs,groups);
+  assert.equal(c.profiles[0].enabled,true); assert.deepEqual(compiled(c)[0].condition.tabIds,[1,2,3]);
+  c=edit(c,{type:"setting",id,key:"enabled",value:false},tabs,groups); prune(c,tabs,groups);
+  assert.equal(c.profiles[0].enabled,false); assert.equal(c.profiles[0].groupId,7);
+  assert.deepEqual(compiled(normalize(c)),[]);
+  c=edit(c,{type:"setting",id,key:"groupId",value:null},tabs,groups);
+  assert.equal(c.profiles[0].enabled,false); assert.equal(c.profiles[0].groupId,null);
 });
 
-test("迁移旧配置与全部历史会丢弃废弃字段，保留用户配置及直接启用页面",() => {
-  const {c,p} = setup();
-  p.name = "My custom profile"; p.requestHeaders[0].value = "custom value";
-  p.groupIds = [7]; p.removedFeature = true;
-  const old = {past:[c],current:c,future:[c]};
-  const migrated = normalizeBook(old);
-  for (const config of [...migrated.past,migrated.current,...migrated.future]) {
-    const q = config.profiles[0];
-    assert.equal(q.name,p.name); assert.deepEqual(q.requestHeaders,p.requestHeaders);
-    assert.deepEqual(q.tabIds,[1,2,3,99]);
-    assert.ok(!("groupIds" in q)); assert.ok(!("removedFeature" in q));
+test("全局切跟随标签组自动选当前组并保留启用，切回全局仍启用",() => {
+  let c=defaults(); const id=c.profiles[0].id; c.profiles[0].enabled=true;
+  c=edit(c,{type:"setting",id,key:"tabScope",value:"group",tabId:1},tabs,groups);
+  assert.equal(c.profiles[0].groupId,7); assert.equal(c.profiles[0].enabled,true);
+  assert.deepEqual(compiled(c)[0].condition.tabIds,[1,2,3]);
+  c=edit(c,{type:"setting",id,key:"tabScope",value:"all"},tabs,groups);
+  assert.equal(c.profiles[0].enabled,true); assert.equal(compiled(c)[0].condition.tabIds,undefined);
+  c=edit(c,{type:"setting",id,key:"tabScope",value:"group",tabId:2},tabs,groups);
+  assert.equal(c.profiles[0].groupId,7);
+});
+
+test("旧 selected 存储和全部历史安全迁移为未关联 group，丢弃所有手工绑定和继承字段",() => {
+  const {c,p}=setup(); Object.assign(p,{tabScope:"selected",tabIds:[1],groupIds:[7],inheritChildTabs:true,removedFeature:true});
+  const migrated=normalizeBook({past:[c],current:c,future:[c]});
+  for (const cfg of [...migrated.past,migrated.current,...migrated.future]) {
+    const q=cfg.profiles[0]; assert.equal(q.tabScope,"group"); assert.equal(q.groupId,null); assert.equal(q.enabled,false);
+    assert.deepEqual(q.requestHeaders,p.requestHeaders);
+    for (const key of ["tabIds","groupIds","inheritChildTabs","removedFeature"]) assert.ok(!(key in q));
+    assert.deepEqual(compiled(cfg),[]);
   }
   assert.deepEqual(normalizeBook(migrated),migrated);
-  assert.ok("groupIds" in p);
-  p.tabIds = []; p.enabled = true;
-  assert.equal(normalize(c).profiles[0].enabled,false);
-  assert.deepEqual(compiled(normalize(c)),[]);
-  p.enabled = false; p.tabIds = [1];
-  assert.equal(normalize(c).profiles[0].enabled,false);
-  assert.deepEqual(normalize(c).profiles[0].tabIds,[]);
 });
 
-test("旧 JSON 导入忽略废弃字段，保留全局启停，复制不会继承已启用页面",() => {
-  const {c,p} = setup(); p.groupIds = [7];
-  const imported = importConfig(JSON.stringify({version:1,config:c}));
-  assert.ok(!("groupIds" in imported.profiles[0])); assert.equal(imported.profiles[0].enabled,false);
-  assert.deepEqual(imported.profiles[0].requestHeaders,p.requestHeaders);
-  p.tabScope = "all";
+test("旧 JSON 导入安全迁移，全局状态保留，复制不关联任何组",() => {
+  const {c,p}=setup(); p.tabScope="selected"; p.tabIds=[1]; p.inheritChildTabs=true;
+  const imported=importConfig(JSON.stringify({version:1,config:c}));
+  assert.equal(imported.profiles[0].tabScope,"group"); assert.equal(imported.profiles[0].groupId,null);
+  assert.equal(imported.profiles[0].enabled,false); assert.ok(!("tabIds" in imported.profiles[0]));
+  p.tabScope="all";
   assert.equal(importConfig(JSON.stringify({version:1,config:c})).profiles[0].enabled,true);
-  const duplicate = edit(c,{type:"duplicate",id:p.id},tabs).profiles.at(-1);
-  assert.equal(duplicate.enabled,false); assert.deepEqual(duplicate.tabIds,[]);
+  const duplicate=edit(c,{type:"duplicate",id:p.id},tabs,groups).profiles.at(-1);
+  assert.equal(duplicate.enabled,false); assert.equal(duplicate.groupId,null);
 });
 
-test("未启用父页与关闭继承开关均不扩展页面，关闭目标后历史不能恢复旧目标",() => {
-  const c = defaults(), p = c.profiles[0]; p.tabIds = [1];
-  inherit(c,tabs,{sourceTabId:1,tabId:4}); assert.deepEqual(p.tabIds,[1]);
-  p.enabled = true; p.inheritChildTabs = false;
-  inherit(c,tabs,{openerTabId:1,tabId:4}); assert.deepEqual(p.tabIds,[1]);
-  prune(c,[]); assert.equal(p.enabled,false); assert.deepEqual(p.tabIds,[]);
+test("关组会清除全部历史关联，Undo 或组 ID 重用不能恢复旧组规则",() => {
+  const {c}=setup(); const b=history(c); b.past=[structuredClone(c)]; b.future=[structuredClone(c)];
+  for (const config of [...b.past,b.current,...b.future]) prune(config,[],[]);
+  for (const config of [...b.past,b.current,...b.future]) {
+    assert.equal(config.profiles[0].groupId,null); assert.equal(config.profiles[0].enabled,false);
+    assert.deepEqual(compiled(config),[]);
+  }
+  assert.deepEqual(compiled(step(b,"undo").current),[]);
 });
 
+test("默认全局，内置示例暂停，新建 Profile 启用后填 Header 立即编译",() => {
+  const config = defaults();
+  assert.equal(profile("New").tabScope,"all");
+  assert.ok(config.profiles.every(p => p.tabScope === "all" && !p.enabled));
+  const created = edit(config,{type:"create",name:"New"},tabs), p = created.profiles.at(-1);
+  assert.equal(p.enabled,true); assert.equal(p.tabScope,"all");
+  p.requestHeaders.push(header("X-Test","yes"));
+  assert.equal(compileRules(created,tabs).length,1);
+  assert.equal(compileRules(created,tabs)[0].rule.condition.tabIds,undefined);
+});
+
+test("未选择组、无效组 ID、空组均编译零规则，切到无组页不扩大作用域",() => {
+  const {c,p}=setup();
+  for (const groupId of [null,undefined,-1,"7",8]) {p.groupId=groupId; assert.deepEqual(compiled(c),[]);}
+  p.groupId=7; assert.deepEqual(compiled(c,[]),[]);
+  const all=defaults(); all.profiles[0].enabled=true; const id=all.profiles[0].id;
+  const changed=edit(all,{type:"setting",id,key:"tabScope",value:"group",tabId:99},[{id:99,url:"https://app.test/",groupId:-1}],groups);
+  assert.equal(changed.profiles[0].groupId,null); assert.equal(changed.profiles[0].enabled,false);
+  assert.deepEqual(compiled(changed),[]);
+  const normalized=normalize({...all,profiles:[{...p,enabled:true,groupId:-1}]});
+  assert.equal(normalized.profiles[0].enabled,false);
+});

@@ -1,7 +1,7 @@
 <div align="center">
   <img src="icons/icon128.png" alt="HeaderScope" width="76" height="76">
   <h1>HeaderScope</h1>
-  <p><strong>支持按标签页独立隔离与跨页自动继承的 Chromium HTTP 请求头 / 响应头扩展。</strong></p>
+  <p><strong>支持全局与原生标签组双模式的 Chromium HTTP 请求头 / 响应头扩展。</strong></p>
   <p>
     <a href="https://github.com/jiagenli/headerscope/releases/latest"><img src="https://img.shields.io/github/v/release/jiagenli/headerscope?color=2563eb&label=release" alt="Latest Release"></a>
     <a href="https://github.com/jiagenli/headerscope/actions/workflows/ci.yml"><img src="https://github.com/jiagenli/headerscope/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -18,21 +18,18 @@
 
 ## 为什么做 HeaderScope
 
-常见的 HTTP Header 浏览器插件默认按**整个浏览器全局生效**。当你需要同时打开多个标签页对比不同测试环境、预发分支或不同鉴权账号（且共享同一个浏览器的登录 Cookie）时，在一个页面切换环境会瞬间污染所有其他已打开的标签页；而单纯暴露底层 `declarativeNetRequest` `tabIds` 参数的规则编辑器，一旦在页面内点击链接弹出新标签页（`target="_blank"` 或 `window.open`），新标签页的 `tabId` 改变就会立刻丢失请求头。
+**HeaderScope 只有两种范围：全局生效、跟随标签组。** 新建 Profile 默认全局开启，填入合法 Header 即生效。内置示例和 ModHeader 导入默认暂停。
 
-**HeaderScope** 将「单标签页独立作用域」设计为默认的一键工作流：
+需要区分环境时，一个 Profile 关联一个浏览器原生标签组。浏览器顶部的彩色组框直接标记环境，同名页面也能区分。HeaderScope 根据当前组成员生成规则：拖入即生效，拖出即移除；浏览器放入该组的新页面也会命中。组外页面不会因为父页关系获得规则。
 
-- 在同一个浏览器窗口中，**标签页 A** 启用环境 1、**标签页 B** 启用环境 2、**标签页 C** 保持原始环境，共享登录态且互不干扰。
-- 从已启用规则的页面新点开的子标签页，会自动跨页面继承父标签页的生效 Profile（支持多跳打开）。
-- 关闭所有已绑定的标签页后，该 Profile 自动归零（编译 **0 条规则**），绝不退化为全局规则污染其他页面。
-- 当前页有规则生效时工具栏图标呈**亮蓝色 + 自定义短角标**；当前页未启用或全局暂停时自动切换为**暗灰蓝图标**，一眼可辨。
+未关联组或组内没有成员时，始终生成 **0 条规则**，绝不退化到全局。命中页面的工具栏图标亮蓝并显示角标，未命中页面或全局暂停时变灰。
 
 ## 核心特性
 
 | 能力 | 说明 |
 | :--- | :--- |
-| **单标签页一键开关** | 默认模式下，打开弹窗点击右上角 **▶ 在当前页启用** 即可对该标签页生效，再次点击仅在当前页停用；需要全局生效时可在 `Filters` 中显式切换为「全局所有标签页」。 |
-| **新开子标签页自动继承** | 同时监听 `tabs.onCreated`（`openerTabId`）与 `webNavigation.onCreatedNavigationTarget`（`sourceTabId`），页面内打开新标签页自动继承父页规则，可按 Profile 独立开关。 |
+| **全局 / 跟随标签组** | 先用主面板或侧栏总开关启停 Profile，再用始终可见的分段按钮选范围。组选择器显示颜色、组名和标签页数量，也可一键将当前页建组并绑定。 |
+| **原生组成员实时同步** | 标签页拖入、拖出或在组内新开页面后，规则与图标自动跟随当前 `groupId`。关闭组后清空关联与规则。 |
 | **`cURL` 与多行 Header 智能粘贴** | 支持直接粘贴多行 `Name: Value` 原生头，或整段 `curl ... -H 'Key: Value' --header "Key2: Value2"` 命令（也可直接粘贴到空的 Header Name 输入框）自动拆分为结构化行，并忽略 `-d` 请求体内的干扰内容。 |
 | **精细化 MV3 过滤（Filters）** | 支持组合目标接口域名（`Request domains`）、排除域名（`Exclude domains`）、页面来源域名（`Main tab domains`）、URL 通配符（`*/api/v1/*`、`\|\|api.example.com^`）、RE2 预检正则、请求资源类型（一键选 `仅接口 XHR/Fetch` 或 `仅页面文档`）以及 HTTP 方法（`GET`、`POST` 等）。 |
 | **内置规则命中测试器** | Chrome 开发者工具的 *Copy as cURL* 不会显示 `declarativeNetRequest` 在底层网络栈写入的请求头。通过 **`⋯ → 测试命中`** 可在隔离 Web Worker 中预演冲突消解后的最终 Header 修改明细，并与浏览器原生 `declarativeNetRequest.testMatchOutcome` 交叉核验规则 ID。 |
@@ -45,10 +42,10 @@
 
 适合直接安装使用，压缩包内仅包含纯净运行文件（不含测试与开发脚本）：
 
-1. 前往 [**GitHub Releases 最新版本**](https://github.com/jiagenli/headerscope/releases/latest) 下载 **`headerscope-v1.0.1.zip`**，解压到一个固定目录（注意保留该目录不要删除）。
+1. 前往 [**GitHub Releases 最新版本**](https://github.com/jiagenli/headerscope/releases/latest) 下载 **`headerscope-v1.1.0.zip`**，解压到一个固定目录（注意保留该目录不要删除）。
 2. 在 Chrome、Edge、Brave 或其他 Chromium 内核浏览器（Chrome 111+）中打开 `chrome://extensions`。
 3. 开启右上角 **开发者模式（Developer mode）**。
-4. 点击左上角 **加载已解压的扩展程序（Load unpacked）**，选择解压出来的 `headerscope-v1.0.1` 文件夹（或直接将该文件夹拖入 `chrome://extensions` 页面）。
+4. 点击左上角 **加载已解压的扩展程序（Load unpacked）**，选择解压出来的 `headerscope-v1.1.0` 文件夹（或直接将该文件夹拖入 `chrome://extensions` 页面）。
 5. 建议在浏览器右上角扩展菜单中将 **HeaderScope** 固定（Pin）到工具栏，便于随时查看图标明暗与角标状态。
 
 ### 方式二：克隆源码（适合参与开发贡献）
@@ -74,8 +71,15 @@ npm run build
      -H 'Authorization: Bearer eyJhbGci...' \
      -H 'X-Environment: staging-blue'
    ```
-4. 点击右上角 **▶ 在当前页启用**。
-5. 刷新页面或重新触发接口请求：当前页工具栏图标变为**亮蓝色**并展示角标，其他标签页保持暗灰色、不受任何影响。
+4. 新建 Profile 已默认开启「全局生效」。若使用内置示例，点击右上角 **▶ 启用 Profile** 即可全局启用。主面板和侧栏总开关都可暂停或恢复整个 Profile。
+5. 刷新页面或重新触发接口请求：合法 Header 对所有标签页生效，工具栏图标变为**亮蓝色**并展示角标。
+6. 需要区分环境时，点击 Header 编辑区上方的 **跟随标签组**。若当前业务页已经在组内且 Profile 尚未选组，会自动选中当前组；也可手动选择现存组，或点击 **+ 将当前页建组并绑定**。新组使用 Profile 的名称和颜色，并自动启用 Profile。
+
+选择器列出所有现存标签组，展示颜色、组名和成员数。没有组名时显示如 `未命名蓝组 (2 个标签页)`。选择组会启用 Profile，清空选择会暂停。总开关暂停时保留组关联。切换范围时，有合法组就保留启停状态；组未关联时保持暂停。
+
+规则只跟随浏览器实际提供的组成员关系。若新页面没有自动进入组，将其拖入组即可。关闭组或移除最后一页时自动清空关联并暂停，规则归零。浏览器重启、原生 JSON 导入也会清空组关联，避免运行期组 ID 错绑。旧 `selected` 配置安全迁移为未关联、暂停的组模式。原生导出使用 schema version 3，并兼容导入 version 1/2 备份。
+
+Header Value 含非 ASCII 字符时，行下方会显示浅琥珀色提示，不阻塞保存。若值为 ASCII token 加中文说明且 Comment 为空，可点击 **拆分中文到备注**，一次更新两个字段，并支持一次撤销。
 
 ### 工具栏图标状态对照
 
@@ -84,7 +88,10 @@ npm run build
 | **当前页有 1 个 Profile 生效** | 亮蓝色 | 优先显示自定义角标（1–4 字符），留空则取名称前 2 个字符；悬停显示 Profile 名与生效 Header 数量 |
 | **当前页有多个 Profile 同时生效** | 亮蓝色 | 显示生效 Profile 数量（如 `2`）；悬停逐行展示各 Profile 详情 |
 | **当前页未启用任何规则** | 暗灰蓝 | 无角标；提示 `HeaderScope · 当前页未启用` |
+| **停留在编辑页或浏览器内部页，且有合法全局规则启用** | 亮蓝色 | 汇总生效的全局 Profile 和已编译 Header 数；只有后台标签组规则时保持灰色 |
 | **顶栏开启了「全局暂停」** | 所有标签页均为暗灰蓝 | 清空所有角标；提示 `HeaderScope · 全局已暂停` |
+
+切换激活标签页或窗口焦点时，无 `tabId` 的全局工具栏状态也会同步到当前业务页，兼容使用全局 Action 渲染工具栏的 Chromium 浏览器。
 
 ### 进阶过滤与排障技巧
 
@@ -104,17 +111,17 @@ npm run build
 
 1. 在 ModHeader 中将配置导出为 JSON 文件。
 2. 在 HeaderScope 中打开 **`⋯ → 导入 JSON`** 选择该文件。
-3. 系统会自动迁移 `title`、`shortTitle`（自定义角标）、`headers`、`respHeaders`、`comment`（备注）、`appendMode` 以及通过 RE2 校验的 URL 过滤正则；不兼容的过滤项会在导入后列出提示，且支持点击顶栏 **`↶`（撤销）** 一键回退。
+3. ModHeader 导入默认采用全局模式但保持暂停，避免批量导入后误生效。原生备份保留文件中的全局启停状态，标签组备份需重新选组。系统会自动迁移 `title`、`shortTitle`（自定义角标）、`headers`、`respHeaders`、`comment`（备注）、`appendMode` 以及通过 RE2 校验的 URL 过滤正则；不兼容的过滤项会在导入后列出提示，且支持点击顶栏 **`↶`（撤销）** 一键回退。
 
 ## 目录架构
 
 | 路径 | 职责说明 |
 | :--- | :--- |
 | `manifest.json` | Manifest V3 扩展清单、权限声明与明暗两套图标配置 |
-| `background.js` | 串行队列同步 `sessionRules`、浏览器会话 Epoch 生命周期管理、子标签页继承监听及按 Tab 更新图标与角标 |
+| `background.js` | 串行队列同步 `sessionRules`、浏览器会话 Epoch 生命周期管理、原生标签组成员变化监听、按 Tab 与激活页同步全局图标和角标 |
 | `core/state.js` | Profile 状态管理、同字段连续输入自动合并的 Undo/Redo 历史栈、旧数据归一化迁移及原生 / ModHeader JSON 导入导出 |
 | `core/filters.js` | 通配符（`*`、`\|\|`、`^`、`\|`）与 RE2 正则语法预检、域名边界匹配与请求条件求值 |
-| `core/rules-compiler.js` | 将 Profile 与实时标签页编译为合法 DNR 会话规则的纯函数编译器 + 请求/响应头优先级冲突模拟器 |
+| `core/rules-compiler.js` | 将 Profile 与实时组成员编译为合法 DNR 会话规则的纯函数编译器 + 请求/响应头优先级冲突模拟器 |
 | `core/paste.js` | 字面量级 `curl -H / --header` 词法解析器、多行原生 HTTP 头解析与常用标准预设（`No-Cache`、`X-Request-ID`、`CORS *`） |
 | `src/use-extension.js`、`src/components/draft-input.jsx` | 扩展快照订阅与本地输入草稿，保持输入焦点并按字段合并 Undo |
 | `index.html`、`src/`、`build/` | 780×560 弹窗与独立全屏编辑标签页（支持 Light / Dark 双主题） |
@@ -132,7 +139,7 @@ npm test
 npm run pack
 ```
 
-全套 **全部自动化测试**覆盖：DNR Schema 约束、RFC 7230 Header 名称与 CRLF 注入拦截、多标签页隔离、多跳子页继承、浏览器重启防 `tabId` 复用误绑、优先级冲突消解、ModHeader 与 `cURL` 解析容错、Chromium 失焦点击事件时序及 PNG 像素级解码校验。
+全套 **全部自动化测试**覆盖：DNR Schema 约束、RFC 7230 Header 名称与 CRLF 注入拦截、标签组成员变化与隔离、一键建组名称与颜色、空组防泄漏、旧配置迁移和浏览器重启防组 ID 误绑、优先级冲突消解、ModHeader 与 `cURL` 解析容错、Chromium 失焦点击事件时序及 PNG 像素级解码校验。
 
 如需重新生成全部尺寸图标（仅使用 Python 3 标准库）：
 

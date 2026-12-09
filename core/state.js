@@ -2,6 +2,7 @@ import {domainOf, validName, validValue} from "./rules-compiler.js";
 
 import {choices,domainKeys,requestMethods,resourceTypes,validatePattern} from "./filters.js";
 import {parseHeaders,presetRows} from "./paste.js";
+import {splitValueComment} from "./header-value.js";
 
 export const colors = {
   blue:"#2563eb", orange:"#fa684a", purple:"#8065d8", green:"#17a589", pink:"#d660a0", yellow:"#e3b22e"
@@ -13,8 +14,8 @@ export function header(name = "", value = "") {
   return {id:crypto.randomUUID(), enabled:true, name, value, comment:"", operation:"set"};
 }
 export function profile(name, color = "blue") {
-  return {id:crypto.randomUUID(), name, color, badge:"", enabled:false, tabScope:"selected",
-    inheritChildTabs:true, tabIds:[], requestDomains:[], excludedRequestDomains:[], initiatorDomains:[],
+  return {id:crypto.randomUUID(), name, color, badge:"", enabled:false, tabScope:"all",
+    groupId:null, requestDomains:[], excludedRequestDomains:[], initiatorDomains:[],
     urlMode:"wildcard", urlPattern:"", resourceTypes:[], requestMethods:[],
     requestHeaders:[], responseHeaders:[]};
 }
@@ -34,14 +35,10 @@ export function normalize(config) {
     p.badge = badgeText(src.badge);
     p.urlPattern = src.urlPattern ?? ""; p.urlMode = src.urlMode ?? "wildcard";
     p.requestMethods = src.requestMethods ?? []; p.resourceTypes = src.resourceTypes ?? [];
-    p.tabScope = src.tabScope === "all" ? "all" : "selected";
+    p.tabScope = src.tabScope === "all" ? "all" : "group";
     p.enabled = src.enabled === true;
-    p.inheritChildTabs = src.inheritChildTabs !== false;
-    p.tabIds = [...new Set((src.tabIds || []).filter(id => Number.isInteger(id) && id >= 0))];
-    if (p.tabScope === "selected") {
-      if (!p.enabled) p.tabIds = [];
-      p.enabled = p.tabIds.length > 0;
-    }
+    p.groupId = ["all","group"].includes(src.tabScope) && Number.isInteger(src.groupId) && src.groupId >= 0 ? src.groupId : null;
+    if (p.tabScope === "group" && p.groupId === null) p.enabled = false;
     for (const key of domainKeys) p[key] = [...(src[key] || [])];
     for (const key of sides) p[key] = (src[key] || []).map(row => ({
       id:row.id, enabled:row.enabled !== false, name:row.name ?? "", value:row.value ?? "", comment:row.comment ?? "", operation:row.operation ?? "set"
@@ -62,13 +59,13 @@ function checkIds(rows) {
 export function portable(config) {
   const data = normalize(config);
   for (const p of data.profiles) {
-    p.tabIds = [];
-    if (p.tabScope === "selected") p.enabled = false;
+    p.groupId = null;
+    if (p.tabScope === "group") p.enabled = false;
   }
   return data;
 }
 export function exportConfig(config) {
-  return JSON.stringify({version:2, config:portable(config)}, null, 2);
+  return JSON.stringify({version:3, config:portable(config)}, null, 2);
 }
 function modProfile(src, index, warnings, rejected, candidates) {
   const name = typeof src.title === "string" && src.title.trim() || "Profile " + (index+1);
@@ -118,15 +115,15 @@ export function importConfig(json, {warnings = [], rejected = new Set(), candida
     return {paused:false,profiles};
   }
   const {version,config} = data ?? {};
-  check([1,2].includes(version) && typeof config?.paused === "boolean" && Array.isArray(config.profiles), "配置格式或版本无效");
+  check([1,2,3].includes(version) && typeof config?.paused === "boolean" && Array.isArray(config.profiles), "配置格式或版本无效");
   checkIds(config.profiles);
   const profiles = config.profiles.map(src => {
     check(typeof src.name === "string" && src.name.trim() && Object.hasOwn(colors,src.color) &&
-      ["all","selected"].includes(src.tabScope) && typeof src.enabled === "boolean" &&
-      typeof src.inheritChildTabs === "boolean", "Profile 名称、颜色、开关或作用域无效");
+      ["all","group","selected"].includes(src.tabScope) && typeof src.enabled === "boolean", "Profile 名称、颜色、开关或作用域无效");
+    check(src.groupId == null || Number.isInteger(src.groupId) && src.groupId >= -1,"标签组 ID 无效");
     const p = profile(src.name.trim(),src.color);
-    for (const key of ["id","enabled","tabScope","inheritChildTabs"]) p[key] = src[key];
-    if (p.tabScope === "selected") p.enabled = false;
+    p.id = src.id; p.tabScope = src.tabScope === "all" ? "all" : "group";
+    p.enabled = p.tabScope === "all" && src.enabled;
     p.badge = badgeText(src.badge);
     p.urlMode = src.urlMode ?? "wildcard"; p.urlPattern = src.urlPattern ?? "";
     validatePattern(p.urlMode,p.urlPattern);
@@ -168,18 +165,12 @@ export function step(book, direction) {
   return {current:book[from].at(-1), [from]:book[from].slice(0,-1),
     [to]:[...book[to],book.current], coalesceKey:null};
 }
-export function prune(config, tabs) {
+export function prune(config, tabs, groups) {
   for (const p of config.profiles) {
-    p.tabIds = p.tabIds.filter(id => tabs.some(t => t.id === id));
-    if (p.tabScope === "selected") p.enabled = p.tabIds.length > 0;
-  }
-}
-export function inherit(config, tabs, {openerTabId, sourceTabId, tabId}) {
-  const parent = tabs.find(t => t.id === (sourceTabId ?? openerTabId));
-  if (!parent || !Number.isInteger(tabId) || parent.id === tabId) return;
-  for (const p of config.profiles) {
-    if (p.tabScope === "selected" && p.enabled && p.inheritChildTabs &&
-      p.tabIds.includes(parent.id) && !p.tabIds.includes(tabId)) p.tabIds.push(tabId);
+    if (!groupAvailable(p.groupId,tabs,groups)) {
+      p.groupId = null;
+      if (p.tabScope === "group") p.enabled = false;
+    }
   }
 }
 
@@ -188,12 +179,16 @@ function move(items, item, delta) {
   const from = items.indexOf(item), to = from + delta;
   if (to >= 0 && to < items.length) [items[to],items[from]] = [item,items[to]];
 }
-export function edit(config, m, tabs) {
+function groupAvailable(groupId, tabs, groups) {
+  return Number.isInteger(groupId) && groupId >= 0 && groups.some(g => g.id === groupId) && tabs.some(t => t.groupId === groupId);
+}
+export function edit(config, m, tabs, groups = []) {
   if (m.type === "import") return importConfig(m.json);
   const next = copy(config);
   if (m.type === "global") { next.paused = !!m.value; return next; }
   if (m.type === "create") {
     const p = profile(m.name.trim() || "New profile", m.color || "blue");
+    p.enabled = true;
     p.badge = badgeText(m.badge);
     next.profiles.push(p);
     return next;
@@ -212,7 +207,7 @@ export function edit(config, m, tabs) {
       break;
     case "duplicate": {
       const dup = copy(p);
-      Object.assign(dup,{id:crypto.randomUUID(),name:p.name + " 副本",enabled:false,tabIds:[]});
+      Object.assign(dup,{id:crypto.randomUUID(),name:p.name + " 副本",enabled:false,groupId:null});
       next.profiles.push(dup);
       break;
     }
@@ -223,26 +218,28 @@ export function edit(config, m, tabs) {
       else if (m.key === "resourceTypes") p.resourceTypes = choices(m.value,resourceTypes);
       else if (m.key === "requestMethods") p.requestMethods = choices(m.value,requestMethods);
       else if (m.key === "color" && Object.hasOwn(colors,m.value)) p.color = m.value;
-      else if (m.key === "tabScope" && ["all","selected"].includes(m.value)) {
+      else if (m.key === "tabScope" && ["all","group"].includes(m.value)) {
         if (p.tabScope !== m.value) {
           p.tabScope = m.value;
-          p.enabled = m.value === "selected" && p.tabIds.length > 0;
+          if (m.value === "group") {
+            const target = tabs.find(t => t.id === m.tabId);
+            if (p.groupId === null && /^(https?|wss?):\/\//i.test(target?.url || "") && groupAvailable(target.groupId,tabs,groups)) p.groupId = target.groupId;
+            if (!groupAvailable(p.groupId,tabs,groups)) p.enabled = false;
+          }
         }
       }
-      else if (m.key === "enabled" && p.tabScope === "all") p.enabled = !!m.value;
-      else if (m.key === "inheritChildTabs") p.inheritChildTabs = !!m.value;
+      else if (m.key === "enabled") {
+        if (m.value && p.tabScope === "group") check(groupAvailable(p.groupId,tabs,groups),"请先选择现存标签组");
+        p.enabled = !!m.value;
+      }
+      else if (m.key === "groupId") {
+        check(p.tabScope === "group","请先选择跟随标签组");
+        check(m.value === null || groupAvailable(m.value,tabs,groups),"请选择现存标签组");
+        p.groupId = m.value;
+        p.enabled = m.value !== null;
+      }
       else throw new Error("未知设置");
       break;
-    case "tab": {
-      if (m.enabled) {
-        check(p.tabScope === "selected","请先选择按标签页模式");
-        const target = tabs.find(t => t.id === m.tabId);
-        check(target && /^(https?|wss?):\/\//i.test(target.url || ""),"请选择可用的 HTTP 标签页");
-        if (!p.tabIds.includes(m.tabId)) p.tabIds.push(m.tabId);
-      } else p.tabIds = p.tabIds.filter(id => id !== m.tabId);
-      if (p.tabScope === "selected") p.enabled = p.tabIds.length > 0;
-      break;
-    }
     case "domain": {
       check(domainKeys.includes(m.key),"未知域名类型");
       const d = domainOf(m.value);
@@ -268,6 +265,7 @@ export function edit(config, m, tabs) {
     case "moveRow":
     case "addRow":
     case "removeRow":
+    case "splitValueComment":
     case "row": {
       check(sides.includes(m.side),"未知 Header 类型");
       const rows = p[m.side];
@@ -277,6 +275,12 @@ export function edit(config, m, tabs) {
       if (m.type === "moveRow") { move(rows,rows[i],m.delta); break; }
       if (m.type === "removeRow") { rows.splice(i,1); break; }
       const r = rows[i];
+      if (m.type === "splitValueComment") {
+        const split = splitValueComment(r.value,r.comment);
+        check(split,"没有可拆分的中文备注");
+        Object.assign(r,split);
+        break;
+      }
       if (m.key === "enabled") r.enabled = !!m.value;
       else if (m.key === "operation" && ["set","append","remove"].includes(m.value)) r.operation = m.value;
       else if (m.key === "comment" && typeof m.value === "string") r.comment = m.value;

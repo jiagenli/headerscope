@@ -7,8 +7,8 @@ const read = file => readFileSync(new URL("../"+file,import.meta.url));
 const manifest = JSON.parse(read("manifest.json"));
 test("MV3 入口、权限、资源引用均随包提供",() => {
   assert.equal(manifest.manifest_version,3);
-  for (const permission of ["declarativeNetRequest","storage","tabs","webNavigation"]) assert.ok(manifest.permissions.includes(permission));
-  assert.ok(!manifest.permissions.includes("tabGroups"));
+  for (const permission of ["declarativeNetRequest","storage","tabs","tabGroups"]) assert.ok(manifest.permissions.includes(permission));
+  assert.ok(!manifest.permissions.includes("webNavigation"));
   assert.deepEqual(manifest.host_permissions,["<all_urls>"]);
   for (const size of [16,32,48,128]) {
     assert.equal(manifest.action.default_icon[size],"icons/icon"+size+"-off.png");
@@ -28,7 +28,7 @@ test("默认配置与 Header 补全均使用通用 HTTP 示例，产品入口保
   assert.equal(p.requestHeaders[0].value,"dev");
   assert.equal(q.name,"CORS Testing"); assert.equal(q.responseHeaders[0].name,"Access-Control-Allow-Origin");
   assert.equal(q.responseHeaders[0].value,"*");
-  assert.ok(config.profiles.every(item => !item.enabled && item.tabIds.length === 0));
+  assert.ok(config.profiles.every(item => !item.enabled && item.groupId === null));
   const source = read("src/components/headers.jsx").toString();
   for (const value of ["X-Environment","X-Api-Key","Authorization","Accept","Accept-Language","Cache-Control",
     "Content-Type","Origin","Access-Control-Allow-Origin","Access-Control-Expose-Headers","User-Agent"]) {
@@ -102,7 +102,7 @@ test("发布元数据、弹窗、下载文件名和连接端口使用同一品�
   assert.equal(pkg.version,manifest.version);
   assert.equal(pkg.license,"MIT");
   assert.deepEqual(new Set(manifest.permissions),new Set([
-    "declarativeNetRequest","declarativeNetRequestFeedback","tabs","storage","webNavigation"
+    "declarativeNetRequest","declarativeNetRequestFeedback","tabs","storage","tabGroups"
   ]));
   const html = read("index.html").toString();
   assert.ok(html.includes("<title>HeaderScope</title>"));

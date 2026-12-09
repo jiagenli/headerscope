@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {defaults,history} from "../core/state.js";
 
 function event() {
   const listeners = [];
@@ -11,18 +12,36 @@ function area() {
     return structuredClone(Object.fromEntries([keys].flat().filter(k => k in data).map(k => [k,data[k]])));
   }, async set(changes) { Object.assign(data,structuredClone(changes)); }};
 }
-function harness() {
-  const tabs = [{id:1,url:"https://app.test/",title:"首页"},{id:2,url:"https://app.test/",title:"对照"}];
+function harness({groupMode = true} = {}) {
+  const tabs = [{id:1,url:"https://app.test/",title:"同名页面",groupId:10,active:true,windowId:1},{id:2,url:"https://app.test/",title:"同名页面",groupId:20,active:false,windowId:1}];
+  const groups = [{id:10,title:"Blue",color:"blue",windowId:1},{id:20,title:"Green",color:"green",windowId:1}];
+  const groupCalls=[], updateCalls=[]; let nextGroupId=100;
   const rules = [], texts = new Map(), backgrounds = new Map(), titles = new Map(), icons = new Map();
   let writers = 0;
   const api = {
-    tabs:{query:async () => tabs},
+    tabs:{query:async query => query.active ? tabs.filter(t => t.active && (!query.lastFocusedWindow || t.windowId === api.focusedWindow)) : tabs,
+      async group(args) {
+        groupCalls.push(args); if (api.refuseGrouping) throw Error("Grouping refused");
+        const id=nextGroupId++; groups.push({id,title:"",color:"grey",windowId:1});
+        for (const tab of tabs) if (args.tabIds.includes(tab.id)) tab.groupId=id;
+        return id;
+      },
+      async ungroup(ids) {
+        for (const tab of tabs) if (ids.includes(tab.id)) tab.groupId=-1;
+        for (let i=groups.length-1;i>=0;i--) if (!tabs.some(t=>t.groupId===groups[i].id)) groups.splice(i,1);
+      }
+    },
+    tabGroups:{query:async()=>groups,async update(id,props) {
+      updateCalls.push({id,...props}); if (api.refuseGroupUpdate) throw Error("Group update refused");
+      Object.assign(groups.find(g=>g.id===id),props);
+    }},
+    windows:{},focusedWindow:1,
     storage:{local:area(),session:area()},action:{
       async setBadgeText({tabId,text}) { texts.set(tabId,text); },
       async setBadgeBackgroundColor({tabId,color}) { backgrounds.set(tabId,color); },
       async setTitle({tabId,title}) { titles.set(tabId,title); },
       async setIcon({tabId,path}) { icons.set(tabId,structuredClone(path)); }
-    },runtime:{getURL:path => "chrome-extension://test/"+path},webNavigation:{},declarativeNetRequest:{
+    },runtime:{getURL:path => "chrome-extension://test/"+path},declarativeNetRequest:{
       async getSessionRules() { return structuredClone(rules); },
       async updateSessionRules({removeRuleIds,addRules}) {
         assert.equal(++writers,1);
@@ -36,61 +55,67 @@ function harness() {
     }
   };
   for (const [name,events] of Object.entries({runtime:"onMessage onConnect onStartup onInstalled",
-    tabs:"onCreated onRemoved onUpdated onReplaced onAttached onDetached",
-    webNavigation:"onCreatedNavigationTarget",declarativeNetRequest:"onRuleMatchedDebug"})) {
+    tabs:"onCreated onRemoved onUpdated onReplaced onAttached onDetached onActivated",windows:"onFocusChanged",
+    tabGroups:"onCreated onUpdated onRemoved",declarativeNetRequest:"onRuleMatchedDebug"})) {
     for (const key of events.split(" ")) api[name][key] = event();
+  }
+  if (groupMode) {
+    const config = defaults();
+    for (const p of config.profiles) p.tabScope = "group";
+    api.storage.local.data.book = history(config);
   }
   globalThis.chrome = api;
   const message = m => new Promise(resolve => api.runtime.onMessage.emit(m,{},resolve));
   const send = async (type, props={}) => {
     const result = await message({type,...props}); assert.ok(!result.error,result.error); return result.snapshot;
   };
-  return {api,tabs,rules,texts,backgrounds,titles,icons,send,message};
+  return {api,tabs,groups,groupCalls,updateCalls,rules,texts,backgrounds,titles,icons,send,message};
 }
-async function boot() {
-  const h = harness(); await import("../background.js?test="+crypto.randomUUID()); return h;
+async function boot(options) {
+  const h = harness(options); await import("../background.js?test="+crypto.randomUUID()); return h;
 }
-test("Worker 串行处理重叠编辑、绑定与双继承事件，关闭后清 Badge 和规则",async () => {
+test("Worker 串行处理重复选组，组内新页与拖入拖出自动更新，空组规则归零",async () => {
   const {api,tabs,rules,texts,backgrounds,send} = await boot();
-  const s = await send("read"), id = s.config.profiles[0].id;
-  await Promise.all([send("tab",{id,tabId:1,enabled:true}),send("tab",{id,tabId:1,enabled:true})]);
+  const id=(await send("read")).config.profiles[0].id;
+  await Promise.all([send("setting",{id,key:"groupId",value:10}),send("setting",{id,key:"groupId",value:10})]);
   assert.deepEqual(rules[0].condition.tabIds,[1]); assert.equal(texts.get(1),"De"); assert.equal(texts.get(2),"");
   assert.equal(backgrounds.get(1),"#2563eb");
-  tabs.push({id:3,url:"https://app.test/child"});
-  api.tabs.onCreated.emit({...tabs[2],openerTabId:1});
-  api.webNavigation.onCreatedNavigationTarget.emit({sourceTabId:1,tabId:3});
-  const child = await send("read"); assert.deepEqual(child.config.profiles[0].tabIds,[1,3]);
-  assert.deepEqual(rules[0].condition.tabIds,[1,3]);
-  const removed = tabs.splice(2,1).concat(tabs.splice(0,1));
-  removed.forEach(t => api.tabs.onRemoved.emit(t.id));
-  const after = await send("read"); assert.deepEqual(rules,[]); assert.deepEqual(after.active,[]); assert.equal(texts.get(2),"");
+  tabs.push({id:3,url:"https://app.test/child",groupId:10}); api.tabs.onCreated.emit(tabs[2]);
+  await eventually(()=>assert.deepEqual(rules[0].condition.tabIds,[1,3]));
+  tabs[1].groupId=10; api.tabs.onUpdated.emit(2,{groupId:10});
+  await eventually(()=>{assert.deepEqual(rules[0].condition.tabIds,[1,2,3]);assert.equal(texts.get(2),"De");});
+  tabs[0].groupId=-1; api.tabs.onUpdated.emit(1,{groupId:-1});
+  await eventually(()=>{assert.deepEqual(rules[0].condition.tabIds,[2,3]);assert.equal(texts.get(1),"");});
+  tabs.splice(1).forEach(t=>api.tabs.onRemoved.emit(t.id));
+  await eventually(()=>assert.deepEqual(rules,[]));
+  const state=await send("read"); assert.equal(state.config.profiles[0].enabled,false); assert.equal(state.config.profiles[0].groupId,null);
   await send("undo"); assert.deepEqual(rules,[]);
 });
 
 test("会话内 Worker 重载保留绑定，浏览器新会话拒绝 ID 复用和历史恢复",async () => {
   const {api,rules,send} = await boot();
   const p = (await send("read")).config.profiles[0];
-  await send("tab",{id:p.id,tabId:1,enabled:true}); await send("tab",{id:p.id,tabId:1,enabled:true});
+  await send("setting",{id:p.id,key:"groupId",value:10}); await send("setting",{id:p.id,key:"groupId",value:10});
   const next = harness();
   next.api.storage = api.storage;
   await import("../background.js?restart="+crypto.randomUUID());
-  assert.deepEqual((await next.send("read")).config.profiles[0].tabIds,[1]);
+  assert.equal((await next.send("read")).config.profiles[0].groupId,10);
   delete next.api.storage.session.data.epoch;
   next.api.runtime.onStartup.emit();
-  const s = await next.send("read"); assert.deepEqual(s.config.profiles[0].tabIds,[]); assert.equal(s.canUndo,false);
+  const s = await next.send("read"); assert.equal(s.config.profiles[0].groupId,null); assert.equal(s.canUndo,false);
   assert.deepEqual(next.rules,[]); assert.equal(rules.length,1);
 });
 test("DNR 拒绝更新后保存原配置，串行队列可以继续",async () => {
   const {api,rules,message,send} = await boot();
   const p = (await send("read")).config.profiles[0];
-  api.refuse = true; assert.match((await message({type:"tab",id:p.id,tabId:1,enabled:true})).error,/refused/);
+  api.refuse = true; assert.match((await message({type:"setting",id:p.id,key:"groupId",value:10})).error,/refused/);
   api.refuse = false; assert.equal((await send("read")).config.profiles[0].enabled,false);
-  await send("tab",{id:p.id,tabId:1,enabled:true}); assert.equal(rules.length,1);
+  await send("setting",{id:p.id,key:"groupId",value:10}); assert.equal(rules.length,1);
 });
 test("跨域接口限定的 Tab 绑定后立即挂载，导航保留 Badge，全局暂停清空",async () => {
   const {api,texts,titles,send} = await boot(); const p = (await send("read")).config.profiles[0];
   await send("domain",{id:p.id,key:"requestDomains",value:"api.test",add:true});
-  const bound = await send("tab",{id:p.id,tabId:1,enabled:true});
+  const bound = await send("setting",{id:p.id,key:"groupId",value:10});
   assert.equal(texts.get(1),"De"); assert.equal(texts.get(2),"");
   assert.equal(bound.byTab[1][0].headers,1);
   assert.ok(titles.get(1).includes(p.name)); assert.equal(titles.get(1),"HeaderScope · Development (1 headers)");
@@ -105,7 +130,7 @@ test("存储写入失败时恢复已安装规则",async () => {
   const p = (await send("read")).config.profiles[0];
   const save = api.storage.local.set;
   api.storage.local.set = async () => { throw Error("Storage quota"); };
-  assert.match((await message({type:"tab",id:p.id,tabId:1,enabled:true})).error,/Storage quota/);
+  assert.match((await message({type:"setting",id:p.id,key:"groupId",value:10})).error,/Storage quota/);
   assert.deepEqual(rules,[]);
   api.storage.local.set = save;
   assert.equal((await send("read")).config.profiles[0].enabled,false);
@@ -131,15 +156,15 @@ test("无限定的跨域规则等待真实命中，匹配页面域后立即挂�
 
 test("Badge 使用 Profile 名称或数量，Tooltip 仅展示 Header 数量",async () => {
   const {texts,titles,send} = await boot(), [p,q] = (await send("read")).config.profiles;
-  await send("tab",{id:p.id,tabId:1,enabled:true});
+  await send("setting",{id:p.id,key:"groupId",value:10});
   assert.equal(texts.get(1),"De"); assert.equal(titles.get(1),"HeaderScope · Development (1 headers)");
   await send("row",{id:p.id,side:"requestHeaders",row:p.requestHeaders[0].id,key:"value",value:"private-token"});
   assert.ok(!titles.get(1).includes("private-token"));
-  await send("tab",{id:q.id,tabId:1,enabled:true}); assert.equal(texts.get(1),"2");
-  await send("tab",{id:p.id,tabId:1,enabled:false}); assert.equal(texts.get(1),"CO");
+  await send("setting",{id:q.id,key:"groupId",value:10}); assert.equal(texts.get(1),"2");
+  await send("setting",{id:p.id,key:"groupId",value:null}); assert.equal(texts.get(1),"CO");
   await send("setting",{id:q.id,key:"name",value:"测试环境"}); assert.equal(texts.get(1),"测试");
   assert.equal(titles.get(1),"HeaderScope · 测试环境 (1 headers)");
-  await send("tab",{id:q.id,tabId:1,enabled:false}); assert.equal(texts.get(1),"");
+  await send("setting",{id:q.id,key:"groupId",value:null}); assert.equal(texts.get(1),"");
 });
 
 test("字段编辑消息在 Worker 重启后继续合并，失焦重进和跨字段编辑独立撤销",async () => {
@@ -192,20 +217,20 @@ function expectIcon(icons,tabId,active) {
     [size,"chrome-extension://test/icons/icon"+size+(active ? "" : "-off")+".png"])));
 }
 
-test("全局默认暗灰，绑定页亮蓝，解绑或暂停后图标、Badge 和 Tooltip 同步恢复暗态",async () => {
+test("全局默认同步激活页，解绑或暂停后图标、Badge 和 Tooltip 同步恢复暗态",async () => {
   const {icons,texts,titles,send} = await boot();
   const p = (await send("read")).config.profiles[0];
   for (const id of [undefined,1,2]) {
     expectIcon(icons,id,false); assert.equal(texts.get(id),"");
     assert.equal(titles.get(id),"HeaderScope · 当前页未启用");
   }
-  await send("tab",{id:p.id,tabId:1,enabled:true});
-  expectIcon(icons,1,true); expectIcon(icons,2,false); expectIcon(icons,undefined,false);
+  await send("setting",{id:p.id,key:"groupId",value:10});
+  expectIcon(icons,1,true); expectIcon(icons,2,false); expectIcon(icons,undefined,true);
   assert.equal(texts.get(1),"De"); assert.equal(titles.get(1),"HeaderScope · Development (1 headers)");
-  await send("tab",{id:p.id,tabId:1,enabled:false});
+  await send("setting",{id:p.id,key:"groupId",value:null});
   expectIcon(icons,1,false); assert.equal(texts.get(1),"");
   assert.equal(titles.get(1),"HeaderScope · 当前页未启用");
-  await send("tab",{id:p.id,tabId:1,enabled:true});
+  await send("setting",{id:p.id,key:"groupId",value:10});
   await send("global",{value:true});
   for (const id of [undefined,1,2]) {
     expectIcon(icons,id,false); assert.equal(texts.get(id),"");
@@ -213,8 +238,8 @@ test("全局默认暗灰，绑定页亮蓝，解绑或暂停后图标、Badge �
   }
   await send("global",{value:false});
   expectIcon(icons,1,true); expectIcon(icons,2,false);
-  assert.equal(titles.get(undefined),"HeaderScope · 当前页未启用");
-  await send("tab",{id:p.id,tabId:1,enabled:false});
+  assert.equal(titles.get(undefined),"HeaderScope · Development (1 headers)");
+  await send("setting",{id:p.id,key:"groupId",value:null});
   expectIcon(icons,1,false); assert.equal(texts.get(1),"");
 });
 
@@ -222,7 +247,7 @@ test("无合法 Header、内部页和页面域失配保持暗灰，跨域挂载�
   const {api,tabs,icons,texts,titles,send} = await boot();
   const p = (await send("read")).config.profiles[0];
   await send("domain",{id:p.id,key:"requestDomains",value:"api.test",add:true});
-  await send("tab",{id:p.id,tabId:1,enabled:true});
+  await send("setting",{id:p.id,key:"groupId",value:10});
   expectIcon(icons,1,true); assert.equal(titles.get(1),"HeaderScope · Development (1 headers)");
   await send("row",{id:p.id,side:"requestHeaders",row:p.requestHeaders[0].id,key:"enabled",value:false});
   expectIcon(icons,1,false); assert.equal(texts.get(1),"");
@@ -243,12 +268,12 @@ test("无合法 Header、内部页和页面域失配保持暗灰，跨域挂载�
 
 test("新建 Tab、停用当前页和 Worker 重启都会同步图标，零 Tab 时也更新全局默认",async () => {
   const h = await boot(), p = (await h.send("read")).config.profiles[0];
-  await h.send("tab",{id:p.id,tabId:1,enabled:true}); expectIcon(h.icons,1,true);
+  await h.send("setting",{id:p.id,key:"groupId",value:10}); expectIcon(h.icons,1,true);
   h.tabs.push({id:3,url:"https://app.test/new"});
   h.api.tabs.onCreated.emit(h.tabs.at(-1)); await h.send("read"); expectIcon(h.icons,3,false);
-  await h.send("tab",{id:p.id,tabId:1,enabled:false});
+  await h.send("setting",{id:p.id,key:"groupId",value:null});
   expectIcon(h.icons,1,false);
-  await h.send("tab",{id:p.id,tabId:2,enabled:true});
+  await h.send("setting",{id:p.id,key:"groupId",value:20});
   const next = harness(); next.api.storage = h.api.storage;
   await import("../background.js?icons-restart="+crypto.randomUUID());
   await next.send("read"); expectIcon(next.icons,2,true); expectIcon(next.icons,undefined,false);
@@ -264,53 +289,45 @@ test("setIcon 期间 Tab 关闭不会中断同步，其他图标错误会返回�
     if (args.tabId === 1) throw Error("No tab with id: 1.");
     return original(args);
   };
-  await send("tab",{id:p.id,tabId:1,enabled:true});
+  await send("setting",{id:p.id,key:"groupId",value:10});
   expectIcon(icons,2,false);
   api.action.setIcon = async () => { throw Error("Could not load action icon"); };
-  const result = await message({type:"tab",id:p.id,tabId:1,enabled:false});
+  const result = await message({type:"setting",id:p.id,key:"groupId",value:null});
   assert.match(result.error,/Could not load action icon/);
   api.action.setIcon = original;
   await send("read"); expectIcon(icons,1,false);
 });
 
-test("Worker 单页开关只影响当前目标，最后一页关闭后历史和规则都不能泄漏",async () => {
-  const {api,tabs,rules,icons,send} = await boot(), p = (await send("read")).config.profiles[0];
-  await send("tab",{id:p.id,tabId:1,enabled:true});
-  expectIcon(icons,1,true); expectIcon(icons,2,false);
-  await send("tab",{id:p.id,tabId:2,enabled:true});
-  await send("tab",{id:p.id,tabId:1,enabled:false});
+test("单个 Profile 更换关联组只命中新组，关组后 Undo 不泄漏",async () => {
+  const {api,tabs,groups,rules,icons,send}=await boot(), p=(await send("read")).config.profiles[0];
+  await send("setting",{id:p.id,key:"groupId",value:10}); expectIcon(icons,1,true); expectIcon(icons,2,false);
+  await send("setting",{id:p.id,key:"groupId",value:20});
   assert.deepEqual(rules[0].condition.tabIds,[2]); expectIcon(icons,1,false); expectIcon(icons,2,true);
-  tabs.splice(1,1); api.tabs.onRemoved.emit(2);
-  const closed = await send("read"); assert.deepEqual(rules,[]);
-  assert.equal(closed.config.profiles[0].enabled,false);
-  await send("undo"); assert.ok(rules.every(rule => rule.condition.tabIds.length > 0));
-  assert.ok(rules.every(rule => !rule.condition.tabIds.includes(2)));
+  tabs[1].groupId=-1; groups.splice(1,1); api.tabGroups.onRemoved.emit({id:20});
+  await eventually(()=>assert.deepEqual(rules,[]));
+  const closed=await send("read"); assert.equal(closed.config.profiles[0].groupId,null); assert.equal(closed.config.profiles[0].enabled,false);
+  await send("undo"); assert.ok(rules.every(rule=>!rule.condition.tabIds.includes(2)));
 });
 
-test("旧 local book 在原会话中平滑迁移并持久化，旧组目标不会扩展到其他页面",async () => {
-  const h = await boot(), initial = await h.send("read");
-  const book = h.api.storage.local.data.book, p = book.current.profiles[0];
-  p.name = "My custom setup"; p.requestHeaders[0].value = "custom text";
-  p.enabled = true; p.tabIds = [1]; p.groupIds = [9];
-  const q = book.current.profiles[1]; q.enabled = true; q.groupIds = [9];
-  book.past = [structuredClone(book.current)]; book.future = [structuredClone(book.current)];
-  const migrated = await h.send("read");
-  assert.equal(migrated.config.profiles[0].name,p.name);
-  assert.deepEqual(migrated.config.profiles[0].requestHeaders,p.requestHeaders);
-  assert.deepEqual(h.rules[0].condition.tabIds,[1]);
-  assert.equal(migrated.config.profiles[1].enabled,false);
-  expectIcon(h.icons,1,true); expectIcon(h.icons,2,false);
-  const saved = h.api.storage.local.data.book;
-  for (const config of [...saved.past,saved.current,...saved.future]) {
-    assert.ok(config.profiles.every(item => !("groupIds" in item)));
+test("原会话的旧 selected 配置与历史全部安全迁移并持久化，不能恢复旧单页规则",async () => {
+  const h=await boot(), initial=await h.send("read");
+  const book=h.api.storage.local.data.book, p=book.current.profiles[0];
+  Object.assign(p,{name:"Custom",tabScope:"selected",enabled:true,tabIds:[1],groupId:10,inheritChildTabs:true});
+  p.requestHeaders[0].value="custom text";
+  book.past=[structuredClone(book.current)]; book.future=[structuredClone(book.current)];
+  const state=await h.send("read"); assert.deepEqual(h.rules,[]);
+  assert.equal(state.config.profiles[0].id,initial.config.profiles[0].id);
+  assert.equal(state.config.profiles[0].requestHeaders[0].value,"custom text");
+  for (const config of [...h.api.storage.local.data.book.past,h.api.storage.local.data.book.current,...h.api.storage.local.data.book.future]) {
+    const q=config.profiles[0]; assert.equal(q.tabScope,"group"); assert.equal(q.groupId,null); assert.equal(q.enabled,false);
+    assert.ok(!("tabIds" in q)); assert.ok(!("inheritChildTabs" in q));
   }
-  await h.send("undo"); assert.deepEqual(h.rules[0].condition.tabIds,[1]);
-  assert.equal((await h.send("read")).config.profiles[0].id,initial.config.profiles[0].id);
+  await h.send("undo"); assert.deepEqual(h.rules,[]);
 });
 
 test("旧数据在新浏览器会话保留自定义 Header，清除失效 ID 后一键重新启用",async () => {
   const h = await boot(), p = (await h.send("read")).config.profiles[0];
-  await h.send("tab",{id:p.id,tabId:1,enabled:true});
+  await h.send("setting",{id:p.id,key:"groupId",value:10});
   const book = h.api.storage.local.data.book;
   book.current.profiles[0].groupIds = [7]; book.current.profiles[0].requestHeaders[0].value = "custom config";
   delete h.api.storage.session.data.epoch;
@@ -318,13 +335,13 @@ test("旧数据在新浏览器会话保留自定义 Header，清除失效 ID 后
   const s = await h.send("read"); assert.equal(s.canUndo,false);
   assert.equal(s.config.profiles[0].requestHeaders[0].value,"custom config");
   assert.equal(s.config.profiles[0].enabled,false); assert.deepEqual(h.rules,[]);
-  await h.send("tab",{id:p.id,tabId:2,enabled:true});
+  await h.send("setting",{id:p.id,key:"groupId",value:20});
   assert.deepEqual(h.rules[0].condition.tabIds,[2]); expectIcon(h.icons,2,true);
 });
 
 test("通用 Tooltip 的 Header 数量随行启停更新，不暴露 Header 值",async () => {
   const {titles,send} = await boot(), p = (await send("read")).config.profiles[0];
-  await send("tab",{id:p.id,tabId:1,enabled:true});
+  await send("setting",{id:p.id,key:"groupId",value:10});
   const s = await send("addRow",{id:p.id,side:"responseHeaders"});
   const row = s.config.profiles[0].responseHeaders[0].id;
   await send("row",{id:p.id,side:"responseHeaders",row,key:"name",value:"Cache-Control"});
@@ -335,7 +352,7 @@ test("通用 Tooltip 的 Header 数量随行启停更新，不暴露 Header 值"
 
 test("RE2 拒绝时保存的条件、已安装规则和历史均保持可用",async () => {
   const h = await boot(), id = (await h.send("read")).config.profiles[0].id;
-  await h.send("tab",{id,tabId:1,enabled:true});
+  await h.send("setting",{id,key:"groupId",value:10});
   const installed = structuredClone(h.rules), before = structuredClone(h.api.storage.local.data.book);
   h.api.declarativeNetRequest.isRegexSupported = async ({regex}) => ({isSupported:!regex.includes("(?="),reason:"syntaxError"});
   const reject = await h.message({type:"pattern",id,mode:"regex",value:"a(?=b)"});
@@ -356,23 +373,23 @@ test("ModHeader 导入在未启用时也检查 RE2，回退至下一条兼容规
 test("规则超额保留已有安装，关闭其他行后可继续",async () => {
   const h=await boot(), [a,b]=(await h.send("read")).config.profiles;
   h.api.declarativeNetRequest.MAX_NUMBER_OF_SESSION_RULES=1;
-  await h.send("tab",{id:a.id,tabId:1,enabled:true});
-  assert.match((await h.message({type:"tab",id:b.id,tabId:2,enabled:true})).error,/上限/);
+  await h.send("setting",{id:a.id,key:"groupId",value:10});
+  assert.match((await h.message({type:"setting",id:b.id,key:"groupId",value:20})).error,/上限/);
   assert.deepEqual(h.rules[0].condition.tabIds,[1]); assert.equal(h.rules.length,1);
-  await h.send("tab",{id:a.id,tabId:1,enabled:false});
-  await h.send("tab",{id:b.id,tabId:2,enabled:true}); assert.deepEqual(h.rules[0].condition.tabIds,[2]);
+  await h.send("setting",{id:a.id,key:"groupId",value:null});
+  await h.send("setting",{id:b.id,key:"groupId",value:20}); assert.deepEqual(h.rules[0].condition.tabIds,[2]);
 });
 test("自定义角标按 Unicode 字符截断，暂停清空，留空回到名称",async () => {
   const h=await boot(), p=(await h.send("read")).config.profiles[0];
   await h.send("setting",{id:p.id,key:"badge",value:"🧪DEVX"});
-  await h.send("tab",{id:p.id,tabId:1,enabled:true}); assert.equal(h.texts.get(1),"🧪DEV");
+  await h.send("setting",{id:p.id,key:"groupId",value:10}); assert.equal(h.texts.get(1),"🧪DEV");
   await h.send("global",{value:true}); assert.equal(h.texts.get(1),"");
   await h.send("global",{value:false}); await h.send("setting",{id:p.id,key:"badge",value:""});
   assert.equal(h.texts.get(1),"De");
 });
 test("测试器交叉核验使用真实请求维度且不写历史",async () => {
   const h=await boot(), id=(await h.send("read")).config.profiles[0].id;
-  await h.send("tab",{id,tabId:1,enabled:true});
+  await h.send("setting",{id,key:"groupId",value:10});
   let details;
   h.api.declarativeNetRequest.testMatchOutcome = async req => {
     details = req; return {matchedRules:[{ruleId:1,rulesetId:"_session"}]};
@@ -397,8 +414,8 @@ test("备注连续编辑合并为一步撤销",async () => {
 });
 test("冷启动时旧正则失去支持，仅跳过受影响的 Profile，其他规则和编辑继续可用",async () => {
   const h=await boot(), [p,q]=(await h.send("read")).config.profiles;
-  await h.send("tab",{id:p.id,tabId:1,enabled:true});
-  await h.send("tab",{id:q.id,tabId:2,enabled:true});
+  await h.send("setting",{id:p.id,key:"groupId",value:10});
+  await h.send("setting",{id:q.id,key:"groupId",value:20});
   await h.send("pattern",{id:p.id,mode:"regex",value:"/api"});
   const next=harness();
   for (const key of ["local","session"]) Object.assign(next.api.storage[key].data,structuredClone(h.api.storage[key].data));
@@ -409,4 +426,161 @@ test("冷启动时旧正则失去支持，仅跳过受影响的 Profile，其他
   assert.equal(next.rules.length,1); assert.deepEqual(next.rules[0].condition.tabIds,[2]);
   const fixed=await next.send("pattern",{id:p.id,mode:"wildcard",value:"*/api/*"});
   assert.deepEqual(Object.keys(fixed.errors),[]); assert.equal(next.rules.length,2);
+});
+
+async function eventually(check) {
+  for (let i=0;i<100;i++) {
+    try { check(); return; } catch (error) {
+      if (i === 99) throw error;
+      await new Promise(resolve => setTimeout(resolve,5));
+    }
+  }
+}
+
+test("onActivated 无需消息刷新即可同步无 tabId 图标和角标，onFocusChanged 跟随窗口",async () => {
+  const h = await boot(), p = (await h.send("read")).config.profiles[0];
+  await h.send("setting",{id:p.id,key:"groupId",value:10});
+  expectIcon(h.icons,undefined,true); assert.equal(h.texts.get(undefined),"De");
+  h.tabs[0].active=false; h.tabs[1].active=true;
+  h.api.tabs.onActivated.emit({tabId:2,windowId:1});
+  await eventually(() => {expectIcon(h.icons,undefined,false); assert.equal(h.texts.get(undefined),"");});
+  expectIcon(h.icons,1,true);
+  h.tabs[0].active=true; h.tabs[0].windowId=2;
+  h.api.focusedWindow=2; h.api.windows.onFocusChanged.emit(2);
+  await eventually(() => {expectIcon(h.icons,undefined,true); assert.equal(h.texts.get(undefined),"De");});
+  assert.equal(h.titles.get(undefined),"HeaderScope · Development (1 headers)");
+  h.api.focusedWindow=1; h.api.windows.onFocusChanged.emit(1);
+  await eventually(() => {expectIcon(h.icons,undefined,false); assert.equal(h.texts.get(undefined),"");});
+});
+
+test("真正首次安装全局示例暂停，开启后在编辑页和内部页也显示全局亮蓝和数量",async () => {
+  const h = await boot({groupMode:false}), [p,q] = (await h.send("read")).config.profiles;
+  assert.ok([p,q].every(p => !p.enabled && p.tabScope === "all"));
+  h.tabs[0].url="chrome-extension://test/index.html?editor=1";
+  await h.send("setting",{id:p.id,key:"enabled",value:true});
+  expectIcon(h.icons,undefined,true); assert.equal(h.texts.get(undefined),"De"); expectIcon(h.icons,1,false);
+  await h.send("setting",{id:q.id,key:"enabled",value:true});
+  assert.equal(h.texts.get(undefined),"2");
+  h.tabs[0].url="chrome://extensions";
+  h.api.tabs.onActivated.emit({tabId:1,windowId:1});
+  await eventually(() => {expectIcon(h.icons,undefined,true); assert.equal(h.texts.get(undefined),"2");});
+  await h.send("global",{value:true});
+  expectIcon(h.icons,undefined,false); assert.equal(h.texts.get(undefined),"");
+  await h.send("global",{value:false}); expectIcon(h.icons,undefined,true);
+  await h.send("setting",{id:q.id,key:"enabled",value:false});
+  await h.send("row",{id:p.id,side:"requestHeaders",row:p.requestHeaders[0].id,key:"name",value:""});
+  expectIcon(h.icons,undefined,false); assert.equal(h.texts.get(undefined),"");
+  h.tabs.length=0; await h.send("read"); expectIcon(h.icons,undefined,false);
+});
+
+test("新建全局启用 Profile，合法 Header 填写后立即点亮，切跟随组自动关联当前组",async () => {
+  const h = await boot({groupMode:false});
+  const created = await h.send("create",{name:"New"}), p=created.config.profiles.at(-1);
+  assert.equal(p.tabScope,"all"); assert.equal(p.enabled,true); expectIcon(h.icons,undefined,false);
+  const added = await h.send("addRow",{id:p.id,side:"requestHeaders"}), row=added.config.profiles.at(-1).requestHeaders[0].id;
+  await h.send("row",{id:p.id,side:"requestHeaders",row,key:"name",value:"X-Test"});
+  expectIcon(h.icons,undefined,true); assert.equal(h.texts.get(undefined),"Ne");
+  await h.send("setting",{id:p.id,key:"tabScope",value:"group",tabId:1});
+  assert.deepEqual(h.rules[0].condition.tabIds,[1]); expectIcon(h.icons,1,true); expectIcon(h.icons,2,false);
+  await h.send("row",{id:p.id,side:"requestHeaders",row,key:"value",value:"yes"});
+  h.tabs[0].active=false; h.tabs[1].active=true;
+  h.api.tabs.onActivated.emit({tabId:2,windowId:1});
+  await eventually(() => expectIcon(h.icons,undefined,false));
+  h.tabs.splice(0,1); h.api.tabs.onRemoved.emit(1);
+  const closed = await h.send("read");
+  assert.equal(closed.config.profiles.at(-1).enabled,false); assert.deepEqual(h.rules,[]);
+  await h.send("undo"); assert.deepEqual(h.rules,[]);
+});
+
+test("焦点查询无结果时回退 active，缺少 windows API 可启动，实际跨域命中也更新全局图标",async () => {
+  const h = harness({groupMode:false}); delete h.api.windows;
+  const query = h.api.tabs.query;
+  let fallback=0;
+  h.api.tabs.query = args => {
+    if (args.lastFocusedWindow) return Promise.resolve([]);
+    if (args.active) fallback++;
+    return query(args);
+  };
+  await import("../background.js?fallback="+crypto.randomUUID());
+  const p = (await h.send("read")).config.profiles[0];
+  await h.send("domain",{id:p.id,key:"requestDomains",value:"api.test",add:true});
+  await h.send("setting",{id:p.id,key:"enabled",value:true});
+  expectIcon(h.icons,undefined,false);
+  h.api.declarativeNetRequest.onRuleMatchedDebug.emit({request:{tabId:1},rule:{ruleId:1}});
+  await eventually(() => {expectIcon(h.icons,undefined,true); assert.equal(h.texts.get(undefined),"De");});
+  assert.ok(fallback>0);
+  h.tabs[0].url="chrome-extension://test/index.html";
+  await h.send("pattern",{id:p.id,mode:"regex",value:"/api"});
+  const next = harness({groupMode:false}); next.api.storage = h.api.storage; next.tabs[0].url=h.tabs[0].url;
+  next.api.declarativeNetRequest.isRegexSupported=async()=>({isSupported:false});
+  await import("../background.js?invalid-global="+crypto.randomUUID());
+  const state=await next.send("read");
+  assert.ok(state.errors[p.id]); expectIcon(next.icons,undefined,false); assert.equal(next.texts.get(undefined),"");
+});
+
+test("一键建组用 Profile 名称与全部六种原生颜色，关联新组并开启规则",async () => {
+  const h=await boot(), p=(await h.send("read")).config.profiles[0];
+  for (const color of ["blue","orange","purple","green","pink","yellow"]) {
+    await h.send("details",{id:p.id,name:"Environment "+color,color,badge:"QA"});
+    await h.send("setting",{id:p.id,key:"enabled",value:false});
+    const state=await h.send("createGroup",{id:p.id,tabId:1}), bound=state.config.profiles[0];
+    assert.deepEqual(h.groupCalls.at(-1),{tabIds:[1],createProperties:{windowId:1}});
+    assert.deepEqual(h.updateCalls.at(-1),{id:bound.groupId,title:"Environment "+color,color});
+    assert.ok(state.groups.some(g=>g.id===bound.groupId && g.title==="Environment "+color && g.color===color));
+    assert.equal(bound.enabled,true); assert.equal(bound.tabScope,"group");
+    assert.equal(state.tabs.find(t=>t.id===1).groupId,bound.groupId);
+    assert.deepEqual(h.rules[0].condition.tabIds,[1]); expectIcon(h.icons,1,true); expectIcon(h.icons,undefined,true);
+    assert.equal(h.texts.get(undefined),"QA");
+    assert.ok(!("tabIds" in bound)); assert.ok(!("inheritChildTabs" in bound));
+  }
+});
+
+test("建组验证当前页，原生分组/更新失败不启用 Profile，失败后仍可重试",async () => {
+  const h=await boot(), p=(await h.send("read")).config.profiles[0];
+  for (const tabId of [99,2]) {
+    if (tabId===2) h.tabs[1].url="chrome://extensions";
+    assert.match((await h.message({type:"createGroup",id:p.id,tabId})).error,/HTTP/);
+  }
+  assert.equal(h.groupCalls.length,0);
+  h.api.refuseGrouping=true;
+  assert.match((await h.message({type:"createGroup",id:p.id,tabId:1})).error,/Grouping refused/);
+  assert.deepEqual(h.rules,[]);
+  h.api.refuseGrouping=false; h.api.refuseGroupUpdate=true;
+  assert.match((await h.message({type:"createGroup",id:p.id,tabId:1})).error,/Group update refused/);
+  assert.equal(h.tabs[0].groupId,-1);
+  assert.equal((await h.send("read")).config.profiles[0].enabled,false); assert.deepEqual(h.rules,[]);
+  h.api.refuseGroupUpdate=false;
+  const state=await h.send("createGroup",{id:p.id,tabId:1}); assert.equal(state.config.profiles[0].enabled,true);
+  await h.send("setting",{id:p.id,key:"tabScope",value:"all"});
+  const before=h.groupCalls.length;
+  assert.match((await h.message({type:"createGroup",id:p.id,tabId:1})).error,/跟随标签组/); assert.equal(h.groupCalls.length,before);
+});
+
+test("原生标签组创建、重命名变色与移除事件直接广播新列表，关组清除规则和历史关联",async () => {
+  const h=await boot(), p=(await h.send("read")).config.profiles[0];
+  await h.send("setting",{id:p.id,key:"groupId",value:10});
+  const snapshots=[];
+  h.api.runtime.onConnect.emit({name:"headerscope",onDisconnect:event(),postMessage:msg=>{if(msg.snapshot) snapshots.push(msg.snapshot);}});
+  await eventually(()=>assert.ok(snapshots.length));
+  h.groups.push({id:30,title:"New",color:"cyan"}); h.api.tabGroups.onCreated.emit(h.groups.at(-1));
+  await eventually(()=>assert.ok(snapshots.at(-1).groups.some(g=>g.id===30)));
+  Object.assign(h.groups[0],{title:"Renamed",color:"red"}); h.api.tabGroups.onUpdated.emit(h.groups[0]);
+  await eventually(()=>assert.equal(snapshots.at(-1).groups.find(g=>g.id===10).title,"Renamed"));
+  assert.equal(snapshots.at(-1).groups.find(g=>g.id===10).color,"red");
+  h.groups.splice(0,1); h.api.tabGroups.onRemoved.emit({id:10});
+  await eventually(()=>{assert.deepEqual(h.rules,[]);assert.equal(snapshots.at(-1).config.profiles[0].groupId,null);});
+  for (const cfg of [...h.api.storage.local.data.book.past,h.api.storage.local.data.book.current,...h.api.storage.local.data.book.future]) {
+    assert.notEqual(cfg.profiles[0].groupId,10);
+  }
+});
+
+test("未分组新页不会凭父页或同名标题获得规则，暂停组不会被成员更新误开启",async () => {
+  const h=await boot(), p=(await h.send("read")).config.profiles[0];
+  await h.send("setting",{id:p.id,key:"groupId",value:10});
+  h.tabs.push({id:3,title:h.tabs[0].title,url:h.tabs[0].url,groupId:-1}); h.api.tabs.onCreated.emit(h.tabs.at(-1));
+  const state=await h.send("read"); assert.deepEqual(h.rules[0].condition.tabIds,[1]); assert.deepEqual(state.byTab[3],[]);
+  await h.send("setting",{id:p.id,key:"enabled",value:false});
+  h.tabs[2].groupId=10; h.api.tabs.onUpdated.emit(3,{groupId:10});
+  const paused=await h.send("read"); assert.equal(paused.config.profiles[0].enabled,false); assert.deepEqual(h.rules,[]);
+  await h.send("setting",{id:p.id,key:"enabled",value:true}); assert.deepEqual(h.rules[0].condition.tabIds,[1,3]);
 });

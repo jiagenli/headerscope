@@ -4,11 +4,11 @@ import {defaults, edit, header} from "../core/state.js";
 import {compileRules,simulateRequest} from "../core/rules-compiler.js";
 import {resourceTypes,validatePattern} from "../core/filters.js";
 
-const tabs = [{id:12,url:"https://app.example.org"}];
+const tabs = [{id:12,url:"https://app.example.org",groupId:7}];
 const base = {url:"https://api.example.org/v1/x?q=a",initiator:tabs[0].url,tabId:12,type:"xmlhttprequest",method:"post"};
 function fixture(settings = {}) {
   const config = defaults(), p = config.profiles[0];
-  Object.assign(p,{enabled:true,tabIds:[12]},settings);
+  Object.assign(p,{enabled:true,tabScope:"group",groupId:7},settings);
   return {config,p,entries:compileRules(config,tabs)};
 }
 for (const [name,settings,overrides,expected] of [

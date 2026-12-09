@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { getByRole, getAllByRole, getByLabelText, getAllByLabelText, queryByRole, within } from "@testing-library/dom";
 import userEvent from "@testing-library/user-event";
-import { defaults, edit, history, commit, step } from "../core/state.js";
+import { defaults, edit, history, commit, step, prune } from "../core/state.js";
 import { compileRules, pageMatches, simulateRequest } from "../core/rules-compiler.js";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://extension.test/", pretendToBeVisual: true });
@@ -28,14 +28,15 @@ const byRole = (role, name) => getByRole(document.body, role, { name, exact: tru
 const button = name => byRole("button", name);
 const field = name => getByLabelText(document.body, name, { exact: true });
 
-async function setup(t, { search = "", config = defaults(), simulate = data => simulateRequest(data.entries, data.request) } = {}) {
+async function setup(t, { search = "", config = defaults(), groups = [{id:10,title:"Blue",color:"blue"},{id:20,title:"",color:"green"}], simulate = data => simulateRequest(data.entries, data.request) } = {}) {
   dom.reconfigure({ url: "https://extension.test/" + search });
   let book = history(config), receive, handler;
   const messages = [], disconnected = [];
-  const tabs = [{ id: 1, title: "Page one", url: "https://app.test/" }, { id: 2, title: "Page two", url: "https://second.test/" }];
+  const tabs = [{ id: 1, title: "Page one", url: "https://app.test/", groupId: 10 }, { id: 2, title: "Page two", url: "https://second.test/", groupId: 20 }];
   function snapshot() {
+    for (const cfg of [...book.past,book.current,...book.future]) prune(cfg,tabs,groups);
     const entries = compileRules(book.current, tabs);
-    return { config: structuredClone(book.current), tabs: structuredClone(tabs), errors: {}, canUndo: !!book.past.length,
+    return { config: structuredClone(book.current), tabs: structuredClone(tabs), groups: structuredClone(groups), errors: {}, canUndo: !!book.past.length,
       canRedo: !!book.future.length, active: [...new Set(entries.map(entry => entry.profileId))],
       byTab: Object.fromEntries(tabs.map(tab => [tab.id, [...new Set(pageMatches(entries, tab).map(entry => entry.profileId))].map(id => ({ id, headers: 1 }))])) };
   }
@@ -58,10 +59,16 @@ async function setup(t, { search = "", config = defaults(), simulate = data => s
           return { entries, request, names: Object.fromEntries(book.current.profiles.map(profile => [profile.id, profile.name])),
             nativeIds: simulateRequest(entries, request).matchedRuleIds };
         }
+        if (message.type === "createGroup") {
+          const p=book.current.profiles.find(p=>p.id===message.id), groupId=100+groups.length;
+          groups.push({id:groupId,title:p.name,color:p.color});
+          tabs.find(tab=>tab.id===message.tabId).groupId=groupId;
+          message={type:"setting",id:p.id,key:"groupId",value:groupId};
+        }
         if (["undo", "redo"].includes(message.type)) book = step(book, message.type);
         else {
           const coalesce = message.editSession ? JSON.stringify([message.id, message.side, message.row, message.key, message.editSession]) : null;
-          book = commit(book, edit(book.current, message, tabs), coalesce);
+          book = commit(book, edit(book.current, message, tabs, groups), coalesce);
         }
         const result = { snapshot: snapshot() };
         receive(result);
@@ -79,7 +86,7 @@ async function setup(t, { search = "", config = defaults(), simulate = data => s
     document.body.innerHTML = "";
   });
   return {
-    user, tabs, messages,
+    user, tabs, groups, messages,
     get config() { return book.current; },
     get past() { return book.past; },
     click: async name => act(async () => user.click(button(name))),
@@ -135,53 +142,43 @@ test("未完成的后台请求与旧快照不会回退本地输入或吞掉操�
   assert.equal(h.config.profiles[0].requestHeaders.length, 2);
 });
 
-test("当前页主按钮独立启停，其他页绑定保留，状态卡只显示状态", async t => {
-  const config = defaults();
-  Object.assign(config.profiles[0], { enabled: true, tabIds: [2] });
-  const h = await setup(t, { config });
-  assert.match(document.body.textContent, /已在其他 1 个标签页启用/);
-  assert.equal(queryByRole(byRole("region", "当前页生效的 Profile"), "button"), null);
-  await h.click("在当前页启用");
-  assert.deepEqual(h.config.profiles[0].tabIds, [2, 1]);
-  await h.click("当前页已启用（点击停用）");
-  assert.deepEqual(h.config.profiles[0].tabIds, [2]);
-  assert.equal(h.config.profiles[0].enabled, true);
+test("标签组选择器显示颜色、名称和数量，选组启用，总开关暂停保留关联",async t => {
+  const config=defaults(); Object.assign(config.profiles[0],{enabled:true,tabScope:"group",groupId:20});
+  const h=await setup(t,{config});
+  assert.match(document.body.textContent,/当前页不在此 Profile 的标签组内/);
+  assert.equal(queryByRole(byRole("region","当前页生效的 Profile"),"button"),null);
+  assert.match(field("目标标签组").textContent,/未命名绿组 \(1 个标签页\)/);
+  await h.choose("目标标签组","Blue (1 个标签页)");
+  assert.equal(h.config.profiles[0].groupId,10); assert.equal(h.config.profiles[0].enabled,true);
+  assert.ok(field("目标标签组").querySelector('[style*="background-color"]'));
+  await h.click("已启用"); assert.equal(h.config.profiles[0].enabled,false); assert.equal(h.config.profiles[0].groupId,10);
+  await h.click("启用 Profile"); assert.equal(h.config.profiles[0].enabled,true);
+  await h.choose("目标标签组","选择标签组");
+  assert.equal(h.config.profiles[0].groupId,null); assert.equal(h.config.profiles[0].enabled,false);
+  assert.equal(button("启用 Profile").disabled,true);
 });
 
-test("Filters 七张卡片包含标签页、域名、URL 与请求类型，范围切换沿用核心语义", async t => {
-  const h = await setup(t);
-  await h.click("Filters 0");
-  const filters = byRole("region", "Filters");
-  assert.deepEqual([...filters.querySelectorAll("h3")].map(node => node.textContent), [
-    "已启用标签页（Tabs）", "目标接口域名（Request domains）", "排除目标域名（Exclude domains）",
-    "页面来源域名（Main tab domains）", "URL 路径匹配", "请求类型（Resource types）", "HTTP 方法"
+test("Filters 只含六张请求过滤卡片，范围和选组始终在主面板顶部",async t => {
+  const h=await setup(t); await h.click("Filters 0");
+  const filters=byRole("region","Filters");
+  assert.deepEqual([...filters.querySelectorAll("h3")].map(node=>node.textContent),[
+    "目标接口域名（Request domains）","排除目标域名（Exclude domains）","页面来源域名（Main tab domains）",
+    "URL 路径匹配","请求类型（Resource types）","HTTP 方法"
   ]);
-  await h.click("添加当前页");
-  assert.deepEqual(h.config.profiles[0].tabIds, [1]);
-  await h.click("移除 Tab #1");
-  assert.deepEqual(h.config.profiles[0].tabIds, []);
-  await h.click("添加当前页");
-  await h.click("全局所有标签页");
-  assert.equal(h.config.profiles[0].enabled, false);
-  await h.click("全局启用此 Profile");
-  assert.equal(h.config.profiles[0].enabled, true);
-  await h.click("暂停此 Profile");
-  assert.equal(h.config.profiles[0].enabled, false);
-  await h.click("按标签页独立启用（推荐）");
-  assert.ok(button("当前页已启用（点击停用）"));
+  assert.equal(queryByRole(filters,"switch"),null);
+  await h.click("启用 Profile"); await h.click("跟随标签组");
+  assert.equal(h.config.profiles[0].groupId,10); assert.equal(h.config.profiles[0].enabled,true);
+  assert.equal(filters.contains(field("目标标签组")),false); assert.ok(button("Filters 0"));
+  await h.click("全局生效"); assert.equal(h.config.profiles[0].enabled,true);
 });
 
-test("独立编辑页用 Radix Select 选择目标，内部页无法启用", async t => {
-  const h = await setup(t, { search: "?editor=1&tab=1" });
-  await h.choose("目标标签页", "Page two · #2");
-  await h.click("在当前页启用");
-  assert.deepEqual(h.config.profiles[0].tabIds, [2]);
-  await h.choose("目标标签页", "选择网页标签页");
-  assert.equal(button("在当前页启用").disabled, true);
-  await h.choose("目标标签页", "Page two · #2");
-  h.tabs[1].url = "chrome://extensions";
-  await h.broadcast();
-  assert.equal(button("当前页已启用（点击停用）").disabled, true);
+test("独立编辑页按当前目标自动选组，无目标或内部页禁用一键建组",async t => {
+  const h=await setup(t,{search:"?editor=1&tab=1"});
+  await h.choose("目标标签页","Page two · #2"); await h.click("启用 Profile"); await h.click("跟随标签组");
+  assert.equal(h.config.profiles[0].groupId,20);
+  await h.choose("目标标签页","选择网页标签页"); assert.equal(button("将当前页建组并绑定").disabled,true);
+  await h.choose("目标标签页","Page two · #2"); h.tabs[1].url="chrome://extensions"; await h.broadcast();
+  assert.equal(button("将当前页建组并绑定").disabled,true);
 });
 
 test("全局暂停、恢复、双主题和侧栏折叠通过 React 事件生效", async t => {
@@ -253,7 +250,7 @@ test("行操作菜单支持 Remove 禁用 Value、Append 限制、开关、排�
   await act(async () => h.user.click(field("Operation")));
   assert.equal(byRole("option", "Append").getAttribute("aria-disabled"), "true");
   await act(async () => h.user.keyboard("{Escape}"));
-  await act(async () => h.user.click(getAllByRole(document.body, "switch")[0]));
+  await act(async () => h.user.click(getAllByRole(document.body, "switch", { name: "启用 Header" })[0]));
   assert.equal(h.config.profiles[0].requestHeaders[0].enabled, false);
   await h.click("Add header");
   await act(async () => h.user.click(getAllByRole(document.body, "button", { name: "下移 Header", exact: true })[0]));
@@ -304,7 +301,8 @@ test("域名芯片、请求类型与方法复选框更新真实配置", async t 
 
 test("测试器预填网页与 GET/XHR，核验结果与上下文切换正确", async t => {
   const h = await setup(t);
-  await h.click("在当前页启用");
+  await h.click("跟随标签组");
+  await h.click("启用 Profile");
   await h.click("更多操作");
   await act(async () => h.user.click(byRole("menuitem", "测试命中")));
   assert.equal(field("请求 URL").value, "https://app.test/");
@@ -364,4 +362,69 @@ test("Radix 控件可用键盘关闭并恢复焦点，全界面操作图标为 S
     const icon = button(name).querySelector("svg");
     assert.ok(icon, name);
   }
+});
+
+test("新建 Profile 默认全局，切跟随组自动选当前组，一键建组发送目标且自动启用",async t => {
+  const h=await setup(t); await h.click("新建 Profile"); await h.type("Profile 名称","Fresh"); await h.click("保存");
+  let p=h.config.profiles.at(-1); assert.equal(p.tabScope,"all"); assert.equal(p.enabled,true);
+  await h.click("Add header"); await h.type("Header name","X-Fresh"); await h.type("Header value","yes");
+  assert.ok(h.snapshot().active.includes(p.id));
+  await h.click("跟随标签组"); p=h.config.profiles.at(-1);
+  assert.equal(p.groupId,10); assert.equal(p.enabled,true);
+  assert.ok(h.snapshot().byTab[1].some(hit=>hit.id===p.id)); assert.ok(!h.snapshot().byTab[2].some(hit=>hit.id===p.id));
+  await h.click("已启用"); await h.click("将当前页建组并绑定");
+  assert.deepEqual(h.messages.at(-1),{type:"createGroup",id:p.id,tabId:1});
+  p=h.config.profiles.at(-1); assert.equal(p.enabled,true); assert.equal(p.groupId,102);
+  assert.equal(h.groups.at(-1).title,"Fresh"); assert.equal(h.groups.at(-1).color,"blue");
+  const toggle=getByRole(document.body,"switch",{name:"启用 Profile Fresh"});
+  await act(async()=>h.user.click(toggle)); assert.equal(h.config.profiles.at(-1).enabled,false);
+  assert.equal(h.config.profiles.at(-1).groupId,102);
+  await act(async()=>h.user.click(toggle)); assert.equal(h.config.profiles.at(-1).enabled,true);
+});
+
+test("Value 非 ASCII 提示不阻塞保存，单击拆分到备注且一次 Undo 恢复",async t => {
+  const h=await setup(t);
+  const warning="提示：Value 中包含非 ASCII 字符（如中文说明），部分网关可能拒绝请求";
+  assert.equal(document.querySelector('[role="note"]'),null);
+  await h.type("Header value"," 【QA】中文备注");
+  assert.equal(h.config.profiles[0].requestHeaders[0].value,"dev 【QA】中文备注");
+  assert.match(document.querySelector('[role="note"]').textContent,new RegExp(warning.replace(/[()]/g,"\\$&")));
+  await h.click("拆分中文到备注");
+  assert.equal(field("Header value").value,"dev"); assert.equal(field("Comment").value,"【QA】中文备注");
+  assert.equal(document.querySelector('[role="note"]'),null);
+  await h.click("撤销");
+  assert.equal(field("Header value").value,"dev 【QA】中文备注"); assert.equal(field("Comment").value,"");
+  await h.type("Comment","已有备注");
+  assert.equal(queryByRole(document.body,"button",{name:"拆分中文到备注"}),null);
+  assert.ok(document.querySelector('[role="note"]'));
+});
+
+test("非中文 Unicode Value 只提示，ASCII 值和 Remove 不显示提示",async t => {
+  const config=defaults(); config.profiles[0].requestHeaders[0].value="café";
+  const h=await setup(t,{config});
+  assert.ok(document.querySelector('[role="note"]'));
+  assert.equal(queryByRole(document.body,"button",{name:"拆分中文到备注"}),null);
+  await h.choose("Operation","Remove");
+  assert.equal(document.querySelector('[role="note"]'),null);
+  await h.choose("Operation","Set");
+  await act(async()=>h.user.clear(field("Header value"))); await h.type("Header value","ascii");
+  assert.equal(document.querySelector('[role="note"]'),null);
+});
+
+test("没有现存标签组时一键建组可用，组模式未关联前启用被禁用",async t => {
+  const h=await setup(t,{groups:[]});
+  h.tabs.forEach(tab=>tab.groupId=-1); await h.broadcast();
+  await h.click("启用 Profile"); await h.click("跟随标签组");
+  assert.equal(h.config.profiles[0].enabled,false); assert.equal(h.config.profiles[0].groupId,null);
+  assert.equal(button("启用 Profile").disabled,true); assert.equal(button("将当前页建组并绑定").disabled,false);
+  await h.click("将当前页建组并绑定");
+  assert.equal(h.config.profiles[0].enabled,true); assert.equal(h.config.profiles[0].groupId,100);
+  assert.match(field("目标标签组").textContent,/Development \(1 个标签页\)/);
+  h.tabs[1].groupId=100; await h.broadcast();
+  assert.match(field("目标标签组").textContent,/Development \(2 个标签页\)/);
+  h.groups[0].title="Renamed"; h.groups[0].color="red"; await h.broadcast();
+  assert.match(field("目标标签组").textContent,/Renamed \(2 个标签页\)/);
+  h.groups.length=0; h.tabs.forEach(tab=>tab.groupId=-1); await h.broadcast();
+  assert.equal(h.config.profiles[0].enabled,false); assert.equal(h.config.profiles[0].groupId,null);
+  assert.match(field("目标标签组").textContent,/选择标签组/);
 });

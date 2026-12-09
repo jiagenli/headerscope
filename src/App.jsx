@@ -8,11 +8,13 @@ import { targets } from "../core/rules-compiler.js";
 import { useExtension, isPage } from "./use-extension.js";
 import { Headers, titles } from "./components/headers.jsx";
 import { Filters } from "./components/filters.jsx";
+import { ScopeControls } from "./components/scope-controls.jsx";
 import { ActionDialog, ProfileDialog, TesterDialog } from "./components/dialogs.jsx";
 import { Button, IconButton } from "./components/ui/button.jsx";
 import { Input } from "./components/ui/input.jsx";
 import { Badge } from "./components/ui/badge.jsx";
 import { Choice } from "./components/ui/select.jsx";
+import { Switch } from "./components/ui/switch.jsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu.jsx";
 
 function MoreMenu({ label, children, className }) {
@@ -21,7 +23,7 @@ function MoreMenu({ label, children, className }) {
   </DropdownMenu>;
 }
 function filterCount(profile) {
-  return profile.tabIds.length + profile.requestDomains.length + profile.excludedRequestDomains.length + profile.initiatorDomains.length +
+  return profile.requestDomains.length + profile.excludedRequestDomains.length + profile.initiatorDomains.length +
     Number(!!profile.urlPattern) + Number(!!profile.resourceTypes.length) + Number(!!profile.requestMethods.length);
 }
 export function App({ simulate }) {
@@ -67,15 +69,17 @@ export function App({ simulate }) {
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  const onPage = profile?.tabScope === "selected" && profile.enabled && profile.tabIds.includes(targetId);
+  const onPage = profile?.tabScope === "group" && profile.enabled && targets(profile, snapshot?.tabs || []).includes(targetId);
   const enabled = profile?.tabScope === "all" ? profile.enabled : onPage;
+  const canEnable = item => item.enabled || item.tabScope === "all" || targets(item, snapshot?.tabs || []).length > 0;
+  const toggleProfile = item => send("setting", { id: item.id, key: "enabled", value: !item.enabled, tabId: targetId });
   const hits = snapshot?.byTab[targetId] || [];
-  const other = profile?.tabScope === "selected" ? targets(profile, snapshot.tabs).filter(id => id !== targetId).length : 0;
   const banners = [];
   if (profile && Object.hasOwn(snapshot.errors ?? {}, profile.id)) banners.push("此 Profile 已跳过：" + snapshot.errors[profile.id]);
   if (paused) banners.push("全局已暂停，恢复后规则才会生效。");
-  if (other) banners.push("已在其他 " + other + " 个标签页启用");
-  if (profile && enabled && !paused && !snapshot.errors?.[profile.id] && !hits.some(hit => hit.id === profile.id)) {
+  if (profile?.tabScope === "group" && profile.groupId === null) banners.push("选择标签组，或将当前页建组并绑定后启用。");
+  if (profile?.tabScope === "group" && profile.groupId !== null && target && target.groupId !== profile.groupId) banners.push("当前页不在此 Profile 的标签组内。");
+  if (profile && target && isPage(target) && enabled && !paused && !snapshot.errors?.[profile.id] && !hits.some(hit => hit.id === profile.id)) {
     banners.push("当前页暂无匹配规则，请检查 Header 行和域名过滤条件。");
   }
   return <div className={"app " + (full ? "editor " : "") + (collapsed ? "collapsed " : "") + (paused ? "global-paused" : "")}>
@@ -111,6 +115,8 @@ export function App({ simulate }) {
               <span className="profile-dot" style={{ backgroundColor: colors[item.color], boxShadow: "0 0 0 3px " + colors[item.color] + "18" }} />
               {!collapsed && <><span className="truncate">{item.name}</span><span className={"activity-dot " + (snapshot.active.includes(item.id) ? "active" : "")} title={snapshot.active.includes(item.id) ? "有生效规则" : "无生效规则"} /></>}
             </button>
+            {!collapsed && <span className="profile-switch"><Switch aria-label={"启用 Profile " + item.name} checked={item.enabled}
+              disabled={!canEnable(item)} onCheckedChange={() => toggleProfile(item)} /></span>}
             {!collapsed && <MoreMenu label={"操作 " + item.name} className="profile-menu">
               <DropdownMenuItem icon={Pencil} onSelect={() => openProfile("edit", item)}>编辑 Profile</DropdownMenuItem>
               <DropdownMenuItem icon={ArrowUp} disabled={snapshot.config.profiles.indexOf(item) === 0} onSelect={() => send("moveProfile", { id: item.id, delta: -1 })}>上移</DropdownMenuItem>
@@ -140,17 +146,18 @@ export function App({ simulate }) {
               <div className="title-row">
                 <h1 className="min-w-0 flex-1 truncate text-xl font-semibold tracking-tight" title={profile.name}>{profile.name}</h1>
                 <Button onClick={() => openProfile("edit")}><Pencil strokeWidth={1.75} size={14} />编辑</Button>
-                <Button variant={enabled ? "success" : "primary"} disabled={profile.tabScope === "selected" && !isPage(target)} onClick={() =>
-                  profile.tabScope === "selected" ? send("tab", { tabId: targetId, enabled: !onPage }) : send("setting", { key: "enabled", value: !profile.enabled })}>
-                  {enabled ? profile.tabScope === "all" ? <Pause strokeWidth={1.75} size={14} /> : <Check strokeWidth={1.75} size={14} /> : <Play strokeWidth={1.75} size={14} />}
-                  {profile.tabScope === "selected" ? onPage ? "当前页已启用（点击停用）" : "在当前页启用" : profile.enabled ? "暂停此 Profile" : "全局启用此 Profile"}
+                <Button variant={profile.enabled ? "success" : "primary"} disabled={!canEnable(profile)} title={profile.enabled ? "点击暂停此 Profile" : "启用此 Profile"}
+                  onClick={() => toggleProfile(profile)}>
+                  {profile.enabled ? <Check strokeWidth={1.75} size={14} /> : <Play strokeWidth={1.75} size={14} />}
+                  {profile.enabled ? "已启用" : "启用 Profile"}
                 </Button>
               </div>
+              <ScopeControls key={profile.id} profile={profile} groups={snapshot.groups} tabs={snapshot.tabs} target={target} send={send} />
               <nav className="tabs" aria-label="Profile 设置">{Object.entries(titles).map(([key, title]) =>
                 <button key={key} aria-current={section === key ? "page" : undefined} onClick={() => setSection(key)}>{title}<Badge>{key === "filters" ? filterCount(profile) : profile[key].length}</Badge></button>)}</nav>
               {banners.length > 0 && <div className="status-banner" role="status"><span>{banners.join(" ")}</span>{paused && <Button onClick={() => send("global", { value: false })}>恢复全局</Button>}</div>}
               <div className="panel">
-                {section === "filters" ? <Filters key={profile.id} profile={profile} target={target} tabs={snapshot.tabs} send={send} notify={setNotice}
+                {section === "filters" ? <Filters key={profile.id} profile={profile} target={target} send={send} notify={setNotice}
                   draft={drafts[profile.id]} changeDraft={draft => setDrafts(current => ({ ...current, [profile.id]: draft }))}
                   clearDraft={saved => setDrafts(current => {
                     if (current[profile.id] !== saved) return current;
