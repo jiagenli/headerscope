@@ -12,6 +12,9 @@
   <p>
     <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
   </p>
+  <p>
+    <img src="docs/screenshots/quickstart-2-tab-group.png" width="760" alt="HeaderScope Native Tab Group Isolation Preview">
+  </p>
 </div>
 
 ---
@@ -26,11 +29,23 @@ Traditional header extensions like ModHeader (free tier) and basic Manifest V3 h
 2. **Single-tab locks break on child tabs and identical page titles**: Tools that bind rules to a single raw Tab ID lose your headers the moment a workflow opens a detail page in a new tab (`target="_blank"` / `window.open`) or redirects through SSO. Worse, when you have four tabs of the same web app open, their tab titles are identical, so you cannot tell which tab points to which backend environment.
 3. **Commercial bloat, login prompts, and paywalled filters**: ModHeader is closed-source and carries account prompts, cloud sync upsells, and a history of ad-injection controversy. Newer commercial tools (such as xHeader or Requestly) lock basic domain filters or tab scoping behind paid subscriptions.
 
-**HeaderScope solves this with a deliberate two-mode model:**
+**HeaderScope solves this with a two-mode model:**
+
+```mermaid
+flowchart LR
+  subgraph W["Single Chromium Browser Window"]
+    B["Ungrouped Tab<br/>Order Console (Baseline)"] -->|"No extra headers"| S0["Baseline Backend"]
+    subgraph G["Purple Native Tab Group: Checkout v2"]
+      T1["Orders List Tab"]
+      T2["Child Tab Opened via Link<br/>(Automatically joins group)"]
+    end
+    G -->|"Injects X-Env: feature-checkout"| S1["Feature Branch Backend"]
+  end
+```
 
 - **All tabs by default (zero friction)**: New profiles start enabled globally. Add a header and it works immediately across your browser.
 - **Follow native Chrome Tab Groups when isolating environments**: Bind any profile to a native colored browser Tab Group, or create and bind a matching colored group from your current tab in one click:
-  - **Visual clarity for identical-title tabs**: Chrome's colored tab strip labels `Feature A` in blue and `Staging` in green while ungrouped tabs hit your clean baseline, even when every tab shares the same title.
+  - **Visual clarity for identical-title tabs**: Chrome's colored tab strip labels `Checkout v2` in purple and `Canary v2` in green while ungrouped tabs hit your clean baseline, even when every tab shares the same title.
   - **Automatic child-tab inheritance and live drag-and-drop**: When you open a link in a new tab from inside a Chromium Tab Group, the browser places the child tab into the same group automatically, so its first request already carries your environment headers. Dragging any tab into or out of the group attaches or removes rules immediately.
   - **Fail-closed safety**: Closing a group or moving its last tab out compiles **0 rules**. A group-scoped profile never falls back to global rules.
 
@@ -45,28 +60,6 @@ Traditional header extensions like ModHeader (free tier) and basic Manifest V3 h
 | **Rule Verification** | **Built-in Rule Match Tester**: solves the Chrome DevTools *Copy as cURL* blind spot (where DNR headers are omitted) and cross-checks Chrome's native `testMatchOutcome` | Requires live network capture or external echo endpoints | Rarely included in lightweight extensions |
 | **Bulk Input &amp; Migration** | Paste full `curl -H ...` commands or raw `Name: Value` blocks to split into rows; **1-click ModHeader JSON import** (paused by default for safety) | Native import/export | Basic extensions usually require typing one input box at a time |
 | **Open Source &amp; Privacy** | **MIT licensed, 0 accounts, 0 ads, 0 telemetry**; all data stays in local `chrome.storage.local` | Closed-source, account login prompts, promotional content, and adware controversy history | Commercial tools often require cloud workspace sign-in |
-
-## Common Workflows
-
-### 1. Compare Baseline vs. Feature Branch Side by Side on the Same URL
-
-Open two tabs of the same web application:
-- Leave **Tab A** ungrouped so it hits your default baseline backend.
-- On **Tab B**, open **HeaderScope**, switch the profile scope to **Follow tab group**, and click **Group current page and bind**.
-
-Tab B gets a colored native browser group matching your profile's name and color, and the HeaderScope toolbar icon turns **bright blue** with your profile badge. Any child tab opened from Tab B automatically joins that group and receives the same headers. When you switch back to Tab A, the toolbar icon dims to slate-gray and requests remain untouched.
-
-### 2. Paste Headers Straight from `cURL` Commands or Ticket Notes
-
-- **Paste an entire `curl` command**: Click **Bulk Paste** (or paste directly into an empty header `Name` field) with a command copied from API docs or DevTools, such as `curl 'https://api.example.com/v1/orders' -H 'Authorization: Bearer ...' -H 'X-Env: staging' -d '{"id":1}'`. HeaderScope extracts every `-H` / `--header` pair into structured rows and ignores `-d` request body content.
-- **Clean up trailing ticket notes in one click**: If you paste an environment token copied from a ticket or chat message with a trailing non-ASCII annotation, Chromium's network stack would normally skip the header. HeaderScope flags non-ASCII characters inline and lets you split trailing notes into the `Comment` column in one undoable click.
-
-### 3. Target API Calls Only Without Breaking Static Asset CORS
-
-Injecting custom request headers across an entire domain often triggers unwanted `OPTIONS` CORS preflight failures on CDN images, fonts, and scripts. Open the **Filters** tab to narrow your blast radius:
-- Select **XHR/Fetch only** under resource types so custom headers only attach to `xmlhttprequest` and `fetch` calls.
-- Add `example.com` to **Request domains** and carve out `sso.example.com` or `cdn.example.com` under **Exclude domains**.
-- Need local frontend CORS bypass headers too? Switch to **Response headers** and pick the **CORS \*** preset.
 
 ## Installation
 
@@ -91,12 +84,51 @@ npm run build
 
 Load the `headerscope` directory via `chrome://extensions` -> **Load unpacked**. To generate a clean distribution archive locally, run `npm run pack` (outputs `dist/headerscope-v1.1.0.zip`).
 
-## Quick Start &amp; Reference
+## Visual Quick Start
 
-1. **Enable globally**: New profiles start enabled across all tabs. Built-in examples start paused; toggle the sidebar switch or the main profile button to activate them. Use the top-right global pause button to suspend every rule temporarily.
-2. **Isolate by Tab Group**: Switch a profile from global mode to tab-group mode right below the profile title. Pick an existing group by color, name, and live tab count, or create and bind a new group from the current page in one click.
-3. **Verify rules without network guesswork**: Because Chrome DevTools *Copy as cURL* omits headers injected at the network layer by `declarativeNetRequest`, open the top-right **`⋯`** menu and launch the **Rule Match Tester**. It simulates final `SET`, `APPEND`, and `REMOVE` mutations in a Web Worker and cross-checks matched rule IDs against Chrome's native `declarativeNetRequest.testMatchOutcome`.
-4. **Migrate from ModHeader**: Export your ModHeader profiles to JSON, then open **`⋯` -> Import JSON** in HeaderScope. Titles, short badges (`shortTitle`), request/response headers, comments, `appendMode`, and RE2-compatible URL regex filters import automatically. Imported ModHeader profiles start paused so bulk imports never disrupt active sessions, and can be reverted in one click with **Undo**.
+### Step 1: Apply Global Headers Immediately
+
+Click **`+`** next to `PROFILES` to create a profile (global mode is active by default). Add your request or response headers and they take effect immediately. The browser toolbar icon turns **bright blue** with your profile badge, while the bottom-left status card confirms active rules on the current tab.
+
+<p align="center">
+  <img src="docs/screenshots/quickstart-1-global.png" width="760" alt="Step 1: Global Header Mode">
+</p>
+
+### Step 2: Isolate Environments with Native Colored Tab Groups
+
+To run two environments side by side without cross-talk, switch the scope bar below the profile title to **Follow tab group**:
+- Pick any existing browser group by its color dot, name, and live tab count;
+- Or click the group-creation button next to the selector to wrap your current tab in a new colored Tab Group matching the profile. Child tabs opened inside that group inherit the headers automatically, while tabs outside remain untouched.
+
+<p align="center">
+  <img src="docs/screenshots/quickstart-2-tab-group.png" width="760" alt="Step 2: Native Colored Tab Group Isolation">
+</p>
+
+### Step 3: Bulk-Paste `cURL` Commands (or Import ModHeader Backups)
+
+Open **Bulk Paste** (or paste directly into an empty header `Name` input) with a `curl -H ...` command copied from API docs or network traces, or paste raw `Name: Value` lines. HeaderScope extracts every header row and ignores `-d` body payloads. Coming from ModHeader? Use the top-right **`⋯`** menu to import your ModHeader JSON export in one click (imported profiles start paused for safety).
+
+<p align="center">
+  <img src="docs/screenshots/quickstart-3-curl-paste.png" width="760" alt="Step 3: Bulk Paste cURL Command">
+</p>
+
+### Step 4: Scope Rules to API Domains &amp; `XHR/Fetch` Requests
+
+Open the **Filters** tab to target specific domains (`api.example.com`), carve out auth or CDN subdomains (`sso.example.com`), add URL wildcards (`*/api/v1/*`) or RE2 regexes, and restrict injection to **XHR/Fetch** calls so static images, fonts, and scripts never trigger unwanted CORS preflights.
+
+<p align="center">
+  <img src="docs/screenshots/quickstart-4-filters.png" width="760" alt="Step 4: Precision Domain and Resource Filters">
+</p>
+
+### Step 5: Verify Matches Without DevTools Blind Spots
+
+Because Chrome DevTools *Copy as cURL* omits headers injected at the network layer by `declarativeNetRequest`, open **`⋯`** in the top-right corner to launch the **Rule Match Tester**. It simulates priority-resolved `SET`, `APPEND`, and `REMOVE` mutations in a Web Worker and cross-checks matched rule IDs against Chrome's native `testMatchOutcome`.
+
+<p align="center">
+  <img src="docs/screenshots/quickstart-5-tester.png" width="760" alt="Step 5: Built-in Rule Match Tester">
+</p>
+
+## Reference
 
 ### Toolbar Icon States
 

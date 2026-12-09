@@ -12,6 +12,9 @@
   <p>
     <a href="./README.md">English</a> · <strong>简体中文</strong>
   </p>
+  <p>
+    <img src="docs/screenshots/quickstart-2-tab-group.png" width="760" alt="HeaderScope 跟随原生彩色标签组界面预览">
+  </p>
 </div>
 
 ---
@@ -26,11 +29,23 @@
 2. **单页绑定跨不过新开子页，同标题页面分不清谁是谁**：少数工具支持按单个 Tab ID 锁定规则，但在真实业务里点击「查看详情」新开标签页（`target="_blank"` / `window.open`）或经过一次单点登录跳转，新页面就丢了请求头。同时打开三四个后台页面时，浏览器标签栏标题一模一样，根本看不出哪个页面挂着哪套环境。
 3. **商业插件越来越重，基础过滤与隔离纷纷收费**：ModHeader 闭源且陆续加入了账号登录、云同步引导与推广变现内容；部分同类商业插件（如 xHeader、Requestly）则把常用的域名过滤（Filters）或作用域隔离放进了付费订阅墙。
 
-**HeaderScope 的设计只做两件事，把高频体验做透：**
+**HeaderScope 只保留「全局生效」和「跟随原生标签组」两种模式：**
+
+```mermaid
+flowchart LR
+  subgraph W["同一个 Chromium 浏览器窗口"]
+    B["未分组标签页<br/>Order Console (基线)"] -->|"不注入环境头"| S0["默认基线后端"]
+    subgraph G["紫色原生标签组: Checkout v2"]
+      T1["列表页 Tab"]
+      T2["点击链接新开的子页 Tab<br/>(自动继承同一标签组)"]
+    end
+    G -->|"自动注入 X-Env: feature-checkout"| S1["特性分支后端"]
+  end
+```
 
 - **日常单环境，默认「全局生效」**：新建 Profile 默认全局开启，填入 Header 立刻生效，不给简单改头场景增加额外步骤。
 - **多环境并排对比，直接「跟随原生标签组（Tab Group）」**：将不同环境的 Profile 分别绑定到 Chrome 原生彩色标签组（支持一键用 Profile 的名称和颜色把当前页建组并绑定）：
-  - **靠颜色一眼区分同标题页面**：浏览器顶部的彩色标签栏直接标出 `Feature A`、`Staging`，未分组页面保持纯净基线，开再多同名页面也不会混淆。
+  - **靠颜色一眼区分同标题页面**：浏览器顶部的彩色标签栏直接标出 `Checkout v2`、`Canary v2`，未分组页面保持纯净基线，开再多同名页面也不会混淆。
   - **组内新开子页自动继承，拖入拖出实时切换**：在 Chromium 标签组内点击链接新开的子标签页，浏览器会自动将其放入同一标签组，首跳请求直接带上该组 Header；把任意标签页拖入组即挂载规则，拖出组即恢复纯净。
   - **关组即归零，绝不泄漏到全局**：关闭标签组或移出组内最后一个标签页后，该 Profile 自动编译为 **0 条规则**，不会退化成全局规则污染其他页面。
 
@@ -45,28 +60,6 @@
 | **规则命中自检** | **内置规则命中测试器**：针对 Chrome DevTools *Copy as cURL* 看不到 `declarativeNetRequest` 注入头的盲区，直接预演结果并与浏览器 `testMatchOutcome` 交叉核验 | 需实际发包或借助外部回显服务验证 | 基础开源插件普遍无本地命中测试器 |
 | **批量录入与配置迁移** | 直接粘贴整段 `curl -H ...` 命令或多行 `Name: Value` 自动拆行；**支持一键导入 ModHeader JSON**（默认暂停防误触） | 支持自身格式导入导出 | 基础插件大多只能逐行手填，不支持直接解析 `curl` 命令 |
 | **开源、隐私与纯净度** | **MIT 开源，零账号、零广告、零遥测**，所有配置 100% 存储在本地 `chrome.storage.local` | 闭源，带账号体系、推广入口及历史广告注入争议 | 商业工具通常要求注册云端工作区账号 |
-
-## 三个典型使用场景
-
-### 1. 同一套前端页面，并排对比「基线环境 vs 特性分支」
-
-打开两个相同网址的业务页面：
-- **页面 A** 保持未分组状态，直连默认基线环境；
-- 在 **页面 B** 点击工具栏 **HeaderScope**，将 Profile 切到 **跟随标签组**，点击 **+ 将当前页建组并绑定**。
-
-页面 B 顶部会立刻套上与 Profile 同名同色的浏览器原生标签组框，工具栏图标变为**亮蓝色**并显示角标（如 `Fe`）。从页面 B 点击详情链接新开的子标签页会自动进入该组并携带同一套请求头；切回页面 A 时工具栏图标自动变灰，两边数据完全隔离。
-
-### 2. 从接口文档或聊天记录复制 `curl` / 环境号，几秒完成配置
-
-- **整段 `curl` 直接粘贴**：点击 **批量粘贴**（或直接粘贴到空的 Header `Name` 输入框），贴入抓包或文档里的 `curl 'https://...' -H 'Authorization: Bearer ...' -H 'X-Env: staging' -d '{"id":1}'`，插件会自动提取全部 `-H` / `--header` 生成结构化行，并忽略 `-d` 请求体里的干扰内容。
-- **环境号混入中文说明一键拆分**：从聊天消息复制类似 `feature-2611-checkout 订单改造联调环境` 的内容粘贴到 `Value` 时（Chromium 网络层会跳过含非 ASCII 字符的 Header），行下方会给出温和提示，点击 **拆分中文到备注** 即可保留纯 ASCII 值并把中文移入 `Comment` 列，且支持单步撤销。
-
-### 3. 只给 API 接口加请求头，避免静态资源触发多余 CORS 预检
-
-给全站所有请求盲目注入自定义 Header，往往会导致 CDN 图片、字体和脚本触发跨域 `OPTIONS` 预检报错。在 `Filters` 页签中：
-- 将请求类型切为 **仅接口 (XHR/Fetch)**，只对 `xmlhttprequest` 与 `fetch` 请求注入自定义头；
-- 在 `Request domains` 填入业务主域名（如 `example.com`），并在 `Exclude domains` 排除单点登录或静态资源子域（如 `sso.example.com`、`cdn.example.com`）；
-- 本地联调跨域接口时，还可在 `Response headers` 页签点击 **常用预设 -> CORS \*** 一键补齐响应头。
 
 ## 安装方式
 
@@ -91,12 +84,51 @@ npm run build
 
 构建完成后，在 `chrome://extensions` 中点击 **加载已解压的扩展程序** 并选择本地 `headerscope` 目录。如需在本地打包纯净发布压缩包，执行 `npm run pack`（输出至 `dist/headerscope-v1.1.0.zip`）。
 
-## 快速上手与功能参考
+## 快速上手（图文指南）
 
-1. **启停与全局模式**：新建 Profile 默认处于 **全局生效 + 已启用** 状态，填入合法 Header 即刻生效；内置示例默认暂停，点击右上角 **启用 Profile** 或侧栏开关即可开启。顶栏右侧的 **全局运行中 / 全局已暂停** 可一键挂起所有规则。
-2. **切换跟随标签组**：点击标题下方的 **跟随标签组**。若当前标签页已在某个标签组内，插件会自动关联该组；否则可从下拉框按「颜色 + 组名 + 标签页数」选择现存组，或点击 **+ 将当前页建组并绑定**。
-3. **免抓包测试规则命中**：Chrome 开发者工具的 *Copy as cURL* 不会显示 `declarativeNetRequest` 在底层网络栈注入的请求头。点击右上角 **`⋯` -> 测试命中**，插件会自动带入当前标签页 URL，在独立 Web Worker 中计算冲突消解后的最终 `SET` / `APPEND` / `REMOVE` 结果，并与浏览器原生 `declarativeNetRequest.testMatchOutcome` 交叉核验。
-4. **从 ModHeader 迁移**：在 ModHeader 导出 JSON 后，点击 HeaderScope 右上角 **`⋯` -> 导入 JSON**。插件会自动映射名称、自定义角标（`shortTitle`）、请求头、响应头、行备注（`comment`）、`appendMode` 及兼容 RE2 的 URL 过滤正则；导入的 Profile 默认保持暂停态，避免几十条旧规则瞬间污染当前会话，不满意可点顶栏撤销按钮一键回退。
+### 第 1 步：全局启用请求头（即开即用）
+
+点击左侧 `PROFILES` 旁的 **`+`** 新建 Profile（默认开启 **全局生效**），填入请求头或响应头后立即生效，浏览器工具栏图标同步点亮为**亮蓝色**并显示角标。左下角状态卡实时展示当前标签页命中的 Profile 与生效 Header 数。
+
+<p align="center">
+  <img src="docs/screenshots/quickstart-1-global.png" width="760" alt="第 1 步：全局生效模式">
+</p>
+
+### 第 2 步：按原生彩色标签组隔离多套环境
+
+需要并排对比多套环境时，点击标题下方的 **跟随标签组**：
+- 可直接下拉选择已有标签组（按「颜色圆点 + 组名 + 标签页数」展示）；
+- 或点击 **+ 将当前页建组并绑定**，原地创建与 Profile 同名同色的原生标签组。组内新开子标签页自动继承同一套 Header，组外页面保持纯净基线。
+
+<p align="center">
+  <img src="docs/screenshots/quickstart-2-tab-group.png" width="760" alt="第 2 步：跟随原生彩色标签组">
+</p>
+
+### 第 3 步：整段粘贴 `cURL` 命令（或一键导入 ModHeader 备份）
+
+不用逐格手敲：点击 **批量粘贴**（或直接粘贴到空的 Header `Name` 输入框），贴入接口文档或抓包复制的 `curl -H ...` 命令或多行 `Name: Value` 文本，自动拆分为结构化行并忽略 `-d` 请求体。若需迁移旧配置，点击右上角 **`⋯` -> 导入 JSON** 即可直接导入 ModHeader 导出的 JSON（默认保持暂停防误触）。
+
+<p align="center">
+  <img src="docs/screenshots/quickstart-3-curl-paste.png" width="760" alt="第 3 步：批量粘贴 cURL 命令">
+</p>
+
+### 第 4 步：精确过滤域名与接口类型（避免静态资源 CORS 报错）
+
+切换到 **Filters** 页签，可指定目标域名（`Request domains`）、排除单点登录或 CDN 子域（`Exclude domains`）、限制 URL 通配符 / RE2 正则，或勾选 **仅接口 (XHR/Fetch)** 只对接口请求加头，不触碰图片、样式与脚本资源。
+
+<p align="center">
+  <img src="docs/screenshots/quickstart-4-filters.png" width="760" alt="第 4 步：精细化域名与资源过滤">
+</p>
+
+### 第 5 步：免抓包自检规则命中结果
+
+由于 Chrome DevTools 的 *Copy as cURL* 不会显示 `declarativeNetRequest` 在网络层注入的请求头，点击右上角 **`⋯` -> 测试命中**，即可查看冲突消解后的最终 `SET` / `APPEND` / `REMOVE` 明细，并与浏览器原生 `testMatchOutcome` 交叉核验。
+
+<p align="center">
+  <img src="docs/screenshots/quickstart-5-tester.png" width="760" alt="第 5 步：内置规则命中测试器">
+</p>
+
+## 状态与规则参考
 
 ### 工具栏图标状态说明
 
