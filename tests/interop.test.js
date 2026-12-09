@@ -89,3 +89,14 @@ test("预设按侧生成标准值，UUID 在插入时刷新",() => {
   assert.deepEqual(presetRows("responseHeaders","cors").map(r=>r.value),["*","GET, POST, PUT, DELETE, PATCH, OPTIONS","*"]);
   assert.throws(()=>presetRows("responseHeaders","cache"));
 });
+
+test("cURL 的 `Name:` 表示不发送，`Name;` 表示发送空值，原始文本的空值语义不变", () => {
+  assert.deepEqual(parseHeaders("curl -H 'X-A:' -H 'X-B;' -H 'X-C: c' --header 'X-D :  '"),[
+    {name:"X-A",value:"",operation:"remove"},{name:"X-B",value:"",operation:"set"},{name:"X-C",value:"c"},{name:"X-D",value:"",operation:"remove"}
+  ]);
+  assert.deepEqual(parseHeaders("X-A:\nX-B: b"),[{name:"X-A",value:""},{name:"X-B",value:"b"}]);
+  assert.throws(() => parseHeaders("X-B;"));
+  const base = defaults(), id = base.profiles[0].id;
+  const rows = edit(base,{type:"paste",id,side:"requestHeaders",text:"curl -H 'X-A:' -H 'X-B;'"},[]).profiles[0].requestHeaders.slice(1);
+  assert.deepEqual(rows.map(r => [r.name,r.value,r.operation]),[["X-A","","remove"],["X-B","","set"]]);
+});

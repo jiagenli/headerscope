@@ -10,12 +10,12 @@ export const colors = {
 export const sides = ["requestHeaders","responseHeaders"];
 const badgeText = value => Array.from(String(value ?? "").trim()).slice(0,4).join("");
 const copy = value => structuredClone(value);
-export function header(name = "", value = "") {
-  return {id:crypto.randomUUID(), enabled:true, name, value, comment:"", operation:"set"};
+export function header(name = "", value = "", operation = "set") {
+  return {id:crypto.randomUUID(), enabled:true, name, value, comment:"", operation};
 }
 export function profile(name, color = "blue") {
   return {id:crypto.randomUUID(), name, color, badge:"", enabled:false, tabScope:"all",
-    groupId:null, requestDomains:[], excludedRequestDomains:[], initiatorDomains:[],
+    groupId:null, groupHint:null, requestDomains:[], excludedRequestDomains:[], initiatorDomains:[],
     urlMode:"wildcard", urlPattern:"", resourceTypes:[], requestMethods:[],
     requestHeaders:[], responseHeaders:[]};
 }
@@ -25,6 +25,13 @@ export function defaults() {
   const cors = profile("CORS Testing","green");
   cors.responseHeaders.push(header("Access-Control-Allow-Origin", "*"));
   return {paused:false, profiles:[development,cors]};
+}
+
+// A group's title and colour are the only evidence that survives a browser restart.
+// Untitled groups cannot be told apart across sessions, so they leave no hint.
+export function groupHintOf(group) {
+  const title = typeof group?.title === "string" ? group.title.trim() : "";
+  return title && typeof group.color === "string" && group.color ? {title, color:group.color} : null;
 }
 
 // Select known fields so older stored settings cannot restore removed features.
@@ -39,6 +46,7 @@ export function normalize(config) {
     p.enabled = src.enabled === true;
     p.groupId = ["all","group"].includes(src.tabScope) && Number.isInteger(src.groupId) && src.groupId >= 0 ? src.groupId : null;
     if (p.tabScope === "group" && p.groupId === null) p.enabled = false;
+    p.groupHint = groupHintOf(src.groupHint);
     for (const key of domainKeys) p[key] = [...(src[key] || [])];
     for (const key of sides) p[key] = (src[key] || []).map(row => ({
       id:row.id, enabled:row.enabled !== false, name:row.name ?? "", value:row.value ?? "", comment:row.comment ?? "", operation:row.operation ?? "set"
@@ -60,6 +68,19 @@ export function portable(config) {
   const data = normalize(config);
   for (const p of data.profiles) {
     p.groupId = null;
+    p.groupHint = null;
+    if (p.tabScope === "group") p.enabled = false;
+  }
+  return data;
+}
+// A new browser session invalidates every group ID. Only profiles that were
+// enabled on a group keep their hint, so the worker can offer to reconnect them.
+export function resetForNewSession(config) {
+  const data = normalize(config);
+  for (const p of data.profiles) {
+    const reconnect = p.tabScope === "group" && p.enabled;
+    p.groupId = null;
+    if (!reconnect) p.groupHint = null;
     if (p.tabScope === "group") p.enabled = false;
   }
   return data;
@@ -167,11 +188,18 @@ export function step(book, direction) {
 }
 export function prune(config, tabs, groups) {
   for (const p of config.profiles) {
-    if (!groupAvailable(p.groupId,tabs,groups)) {
-      p.groupId = null;
-      if (p.tabScope === "group") p.enabled = false;
+    if (groupAvailable(p.groupId,tabs,groups)) {
+      p.groupHint = groupHintOf(groups.find(g => g.id === p.groupId));
+      continue;
     }
+    if (p.groupId !== null) p.groupHint = null;
+    p.groupId = null;
+    if (p.tabScope === "group") p.enabled = false;
   }
+}
+function bindGroup(p, groupId, groups) {
+  p.groupId = groupId;
+  p.groupHint = groupId === null ? null : groupHintOf(groups.find(g => g.id === groupId));
 }
 
 function move(items, item, delta) {
@@ -179,7 +207,7 @@ function move(items, item, delta) {
   const from = items.indexOf(item), to = from + delta;
   if (to >= 0 && to < items.length) [items[to],items[from]] = [item,items[to]];
 }
-function groupAvailable(groupId, tabs, groups) {
+export function groupAvailable(groupId, tabs, groups) {
   return Number.isInteger(groupId) && groupId >= 0 && groups.some(g => g.id === groupId) && tabs.some(t => t.groupId === groupId);
 }
 export function edit(config, m, tabs, groups = []) {
@@ -207,7 +235,7 @@ export function edit(config, m, tabs, groups = []) {
       break;
     case "duplicate": {
       const dup = copy(p);
-      Object.assign(dup,{id:crypto.randomUUID(),name:p.name + " 副本",enabled:false,groupId:null});
+      Object.assign(dup,{id:crypto.randomUUID(),name:p.name + " 副本",enabled:false,groupId:null,groupHint:null});
       next.profiles.push(dup);
       break;
     }
@@ -223,7 +251,7 @@ export function edit(config, m, tabs, groups = []) {
           p.tabScope = m.value;
           if (m.value === "group") {
             const target = tabs.find(t => t.id === m.tabId);
-            if (p.groupId === null && /^(https?|wss?):\/\//i.test(target?.url || "") && groupAvailable(target.groupId,tabs,groups)) p.groupId = target.groupId;
+            if (p.groupId === null && /^(https?|wss?):\/\//i.test(target?.url || "") && groupAvailable(target.groupId,tabs,groups)) bindGroup(p,target.groupId,groups);
             if (!groupAvailable(p.groupId,tabs,groups)) p.enabled = false;
           }
         }
@@ -235,11 +263,19 @@ export function edit(config, m, tabs, groups = []) {
       else if (m.key === "groupId") {
         check(p.tabScope === "group","请先选择跟随标签组");
         check(m.value === null || groupAvailable(m.value,tabs,groups),"请选择现存标签组");
-        p.groupId = m.value;
+        bindGroup(p,m.value,groups);
         p.enabled = m.value !== null;
       }
       else throw new Error("未知设置");
       break;
+    case "toggleChoice": {
+      const allowed = {resourceTypes,requestMethods};
+      check(Object.hasOwn(allowed,m.key),"未知过滤类型");
+      check(allowed[m.key].includes(m.value) && typeof m.checked === "boolean","过滤选项无效");
+      const others = p[m.key].filter(v => v !== m.value);
+      p[m.key] = m.checked ? allowed[m.key].filter(v => v === m.value || others.includes(v)) : others;
+      break;
+    }
     case "domain": {
       check(domainKeys.includes(m.key),"未知域名类型");
       const d = domainOf(m.value);
@@ -253,11 +289,11 @@ export function edit(config, m, tabs, groups = []) {
       check(sides.includes(m.side),"未知 Header 类型");
       const rows = p[m.side];
       const parsed = m.type === "paste" ? parseHeaders(m.text) : presetRows(m.side,m.preset);
-      const insert = parsed.map(({name,value}) => header(name,value));
+      const insert = parsed.map(({name,value,operation}) => header(name,value,operation));
       if (m.row) {
         const i = rows.findIndex(r => r.id === m.row);
         check(i >= 0 && !rows[i].name,"目标行已更改");
-        insert[0] = {...rows[i],name:insert[0].name,value:insert[0].value};
+        insert[0] = {...rows[i],name:insert[0].name,value:insert[0].value,operation:parsed[0].operation ?? rows[i].operation};
         rows.splice(i,1,...insert);
       } else rows.push(...insert);
       break;

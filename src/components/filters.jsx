@@ -19,14 +19,13 @@ function Pills({ options, selected, choose, label }) {
       className="h-7 rounded-full px-2 text-[11px]" aria-pressed={selected(value)} onClick={() => choose(value)}>{text}</Button>)}
   </div>;
 }
-function ChoiceCard({ title, field, allowed, presets, profile, setting }) {
+function ChoiceCard({ title, field, allowed, presets, profile, setting, toggle }) {
   const matches = values => values.length === profile[field].length && values.every(value => profile[field].includes(value));
   return <Card title={title} className="col-span-full">
     <Pills label={title + "预设"} options={presets} selected={matches} choose={value => setting(field, value)} />
     <div className="mt-3 grid grid-cols-3 gap-x-3 gap-y-2" role="group" aria-label={title}>
       {allowed.map(value => <label key={value} className="flex min-w-0 items-center gap-2 text-[11px]">
-        <input type="checkbox" checked={profile[field].includes(value)} onChange={event =>
-          setting(field, event.target.checked ? [...profile[field], value] : profile[field].filter(item => item !== value))} />
+        <input type="checkbox" checked={profile[field].includes(value)} onChange={event => toggle(field, value, event.target.checked)} />
         <span className="truncate">{field === "requestMethods" ? value.toUpperCase() : value}</span>
       </label>)}
     </div>
@@ -34,6 +33,7 @@ function ChoiceCard({ title, field, allowed, presets, profile, setting }) {
 }
 export function Filters({ profile, target, send, notify, draft, changeDraft, clearDraft }) {
   const setting = (key, value) => send("setting", { key, value });
+  const toggle = (key, value, checked) => send("toggleChoice", { key, value, checked });
   const pattern = draft ?? { mode: profile.urlMode, value: profile.urlPattern };
   async function savePattern() {
     try { validatePattern(pattern.mode, pattern.value); }
@@ -75,9 +75,9 @@ export function Filters({ profile, target, send, notify, draft, changeDraft, cle
           <Button onClick={savePattern}>保存 URL 规则</Button>
         </div>
       </Card>
-      <ChoiceCard title="请求类型（Resource types）" field="resourceTypes" allowed={resourceTypes} profile={profile} setting={setting}
+      <ChoiceCard title="请求类型（Resource types）" field="resourceTypes" allowed={resourceTypes} profile={profile} setting={setting} toggle={toggle}
         presets={[["全部", []], ["仅接口 (XHR/Fetch)", ["xmlhttprequest"]], ["仅页面文档", ["main_frame", "sub_frame"]]]} />
-      <ChoiceCard title="HTTP 方法" field="requestMethods" allowed={requestMethods} profile={profile} setting={setting} presets={[["全部", []]]} />
+      <ChoiceCard title="HTTP 方法" field="requestMethods" allowed={requestMethods} profile={profile} setting={setting} toggle={toggle} presets={[["全部", []]]} />
     </div>
   </section>;
 }

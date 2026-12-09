@@ -67,7 +67,7 @@ flowchart LR
 
 压缩包内仅包含构建好的纯净运行文件，无需安装 Git 或 Node.js：
 
-1. 前往 [**GitHub Releases 最新版本**](https://github.com/jiagenli/headerscope/releases/latest) 下载 **`headerscope-v1.1.1.zip`**，解压到一个固定目录（使用扩展期间请保留该目录）。
+1. 前往 [**GitHub Releases 最新版本**](https://github.com/jiagenli/headerscope/releases/latest) 下载 **`headerscope-v1.1.2.zip`**，解压到一个固定目录（使用扩展期间请保留该目录）。
 2. 在 Chrome、Edge、Brave 或其他 Chromium 内核浏览器（Chrome 111+）地址栏打开 `chrome://extensions`。
 3. 开启右上角 **开发者模式（Developer mode）**。
 4. 点击左上角 **加载已解压的扩展程序（Load unpacked）**，选择解压出来的文件夹（或直接将该文件夹拖入 `chrome://extensions` 页面）。
@@ -82,7 +82,7 @@ npm ci
 npm run build
 ```
 
-构建完成后，在 `chrome://extensions` 中点击 **加载已解压的扩展程序** 并选择本地 `headerscope` 目录。如需在本地打包纯净发布压缩包，执行 `npm run pack`（输出至 `dist/headerscope-v1.1.1.zip`）。
+构建完成后，在 `chrome://extensions` 中点击 **加载已解压的扩展程序** 并选择本地 `headerscope` 目录。如需在本地打包纯净发布压缩包，执行 `npm run pack`（输出至 `dist/headerscope-v1.1.2.zip`）。
 
 ## 快速上手（图文指南）
 
@@ -169,7 +169,7 @@ npm run build
 npm test
 ```
 
-143 项自动化测试完整覆盖 DNR 规则编译、RFC 7230 Header 校验与 CRLF 注入拦截、标签组创建/拖拽/关闭归零、浏览器重启防组 ID 错绑、优先级冲突消解、ModHeader 与 `cURL` 解析、非 ASCII 备注拆分及 React 界面交互。
+自动化测试套件覆盖 DNR 规则编译、RFC 7230 Header 校验与 CRLF 注入拦截、标签组创建/拖拽/关闭归零、浏览器重启防组 ID 错绑、优先级冲突消解、ModHeader 与 `cURL` 解析、非 ASCII 备注拆分及 React 界面交互。
 
 ## 开源许可
 

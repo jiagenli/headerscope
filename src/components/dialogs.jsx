@@ -7,7 +7,7 @@ import { Button } from "./ui/button.jsx";
 import { Input } from "./ui/input.jsx";
 import { Choice } from "./ui/select.jsx";
 import { isPage } from "../use-extension.js";
-import { formatTestResult, localSimulation } from "../tester.js";
+import { formatTestResult, sameIds, localSimulation } from "../tester.js";
 
 function Field({ label, children }) {
   return <label className="grid gap-1.5 text-xs font-medium">{label}{children}</label>;
@@ -97,8 +97,10 @@ export function TesterDialog({ target, close, simulate = localSimulation }) {
         const data = await chrome.runtime.sendMessage({ type: "testRequest", url: parsed.href,
           resourceType: type, method, tabId: context === "current" && usable ? target.id : -1 });
         if (data.error) throw Error(data.error);
-        const result = await simulate(data);
-        if (sequence === serial.current) setOutput(formatTestResult(data, result));
+        const local = await simulate(data);
+        const useNative = data.nativeIds !== null && !sameIds(data.nativeIds, local.matchedRuleIds);
+        const result = useNative ? await simulate({ ...data, ruleIds: data.nativeIds }) : local;
+        if (sequence === serial.current) setOutput(formatTestResult(data, result, local));
       } catch (error) {
         if (sequence === serial.current) setOutput(error.message);
       } finally { if (sequence === serial.current) setBusy(false); }

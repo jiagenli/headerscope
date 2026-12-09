@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowDown, ArrowUp, Check, Copy, Download, ExternalLink, FlaskConical, Moon, MoreHorizontal,
   PanelLeftClose, PanelLeftOpen, Pause, Pencil, Play, Plus, Redo2, Search, Sun, Trash2, Undo2, Upload
@@ -71,18 +71,14 @@ export function App({ simulate }) {
   }
   const onPage = profile?.tabScope === "group" && profile.enabled && targets(profile, snapshot?.tabs || []).includes(targetId);
   const enabled = profile?.tabScope === "all" ? profile.enabled : onPage;
-  function toggleProfile(item) {
-    if (!item.enabled && item.tabScope === "group" && !targets(item, snapshot?.tabs || []).length) {
-      const allGroups = snapshot?.groups || [], allTabs = snapshot?.tabs || [];
-      if (target && isPage(target) && allGroups.some(g => g.id === target.groupId)) {
-        return send("setting", { id: item.id, key: "groupId", value: target.groupId });
-      }
-      const sameNamed = item.name.trim() ? allGroups.filter(g => g.title.trim() === item.name.trim() && allTabs.some(t => t.groupId === g.id)) : [];
-      if (sameNamed.length === 1) return send("setting", { id: item.id, key: "groupId", value: sameNamed[0].id });
-      if (target && isPage(target)) return send("createGroup", { id: item.id, tabId: target.id });
+  const toggleProfile = item => send("setting", { id: item.id, key: "enabled", value: !item.enabled, tabId: targetId });
+  const editingProfile = dialog?.type === "edit" ? snapshot?.config.profiles.find(item => item.id === dialog.id) : undefined;
+  useEffect(() => {
+    if (dialog?.type === "edit" && snapshot && !editingProfile) {
+      setDialog(null);
+      setNotice("正在编辑的 Profile 已被移除");
     }
-    return send("setting", { id: item.id, key: "enabled", value: !item.enabled, tabId: targetId });
-  }
+  }, [dialog, snapshot, editingProfile, setNotice]);
   const hits = snapshot?.byTab[targetId] || [];
   const banners = [];
   if (profile && Object.hasOwn(snapshot.errors ?? {}, profile.id)) banners.push("此 Profile 已跳过：" + snapshot.errors[profile.id]);
@@ -190,8 +186,8 @@ export function App({ simulate }) {
       catch (error) { setNotice(error.message); }
     }} />
     {dialog?.type === "tester" && <TesterDialog target={target} simulate={simulate} close={() => closeDialog(dialog)} />}
-    {["edit", "new"].includes(dialog?.type) && <ProfileDialog key={dialog.type + dialog.id} model={dialog}
-      profile={snapshot?.config.profiles.find(item => item.id === dialog.id)} send={send} close={() => closeDialog(dialog)} />}
+    {(dialog?.type === "new" || editingProfile) && <ProfileDialog key={dialog.type + dialog.id} model={dialog}
+      profile={editingProfile} send={send} close={() => closeDialog(dialog)} />}
     {["paste", "delete", "import", "report"].includes(dialog?.type) && <ActionDialog key={dialog.type} model={dialog} send={send} close={() => closeDialog(dialog)} />}
   </div>;
 }

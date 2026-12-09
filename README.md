@@ -67,7 +67,7 @@ flowchart LR
 
 No Git, Node.js, or command line required:
 
-1. Download **`headerscope-v1.1.1.zip`** from the [**Latest Release**](https://github.com/jiagenli/headerscope/releases/latest) page and unzip it into a permanent folder (keep this folder on disk while using the extension).
+1. Download **`headerscope-v1.1.2.zip`** from the [**Latest Release**](https://github.com/jiagenli/headerscope/releases/latest) page and unzip it into a permanent folder (keep this folder on disk while using the extension).
 2. Open `chrome://extensions` in Google Chrome, Microsoft Edge, Brave, or any Chromium-based browser (Chrome 111+).
 3. Enable **Developer mode** in the top-right corner.
 4. Click **Load unpacked** and select the unzipped folder (or drag the folder onto `chrome://extensions`).
@@ -82,7 +82,7 @@ npm ci
 npm run build
 ```
 
-Load the `headerscope` directory via `chrome://extensions` -> **Load unpacked**. To generate a clean distribution archive locally, run `npm run pack` (outputs `dist/headerscope-v1.1.1.zip`).
+Load the `headerscope` directory via `chrome://extensions` -> **Load unpacked**. To generate a clean distribution archive locally, run `npm run pack` (outputs `dist/headerscope-v1.1.2.zip`).
 
 ## Visual Quick Start
 
@@ -169,7 +169,7 @@ npm run build
 npm test
 ```
 
-All 143 automated tests cover DNR schema invariants, RFC 7230 header token &amp; CRLF validation, tab-group creation/drag/close isolation, browser-restart group ID safety, priority conflict resolution, ModHeader &amp; `cURL` parsers, non-ASCII note splitting, and React UI interactions.
+The automated test suite covers DNR schema invariants, RFC 7230 header token &amp; CRLF validation, tab-group creation/drag/close isolation, browser-restart group ID safety, priority conflict resolution, ModHeader &amp; `cURL` parsers, non-ASCII note splitting, and React UI interactions.
 
 ## License
 

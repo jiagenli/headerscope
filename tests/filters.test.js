@@ -40,10 +40,11 @@ for (const [name,settings,overrides,expected] of [
   assert.equal(simulateRequest(entries,{...base,...overrides}).requestHeaders.length,Number(expected));
 });
 
-test("默认完整 13 类型并省略空数组",() => {
+test("默认完整 15 类型（含 webtransport 与 webbundle）并省略空数组",() => {
   const {entries} = fixture({tabScope:"all"});
   assert.deepEqual(entries[0].rule.condition,{resourceTypes});
-  assert.equal(resourceTypes.length,13);
+  assert.equal(resourceTypes.length,15);
+  for (const type of ["webtransport","webbundle"]) assert.ok(entries[0].rule.condition.resourceTypes.includes(type));
 });
 test("两种 URL 模式不可能编译在同一条规则",() => {
   for (const [mode,key,absent] of [["regex","regexFilter","urlFilter"],["wildcard","urlFilter","regexFilter"]]) {

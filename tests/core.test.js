@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {compileRules,compileHeader,domainOf,canAppend,validName,pageMatches,resourceTypes} from "../core/rules-compiler.js";
-import {defaults,header,profile,edit,prune,history,commit,step,exportConfig,importConfig,normalize,normalizeBook} from "../core/state.js";
+import {defaults,header,profile,edit,prune,history,commit,step,exportConfig,importConfig,normalize,normalizeBook,resetForNewSession} from "../core/state.js";
 
 const tabs = [{id:1,url:"https://app.example.cn",groupId:7},{id:2,url:"https://app.test",groupId:7},{id:3,url:"https://app.test",groupId:7}];
 function setup() {
@@ -238,4 +238,25 @@ test("未选择组、无效组 ID、空组均编译零规则，切到无组页�
   assert.deepEqual(compiled(changed),[]);
   const normalized=normalize({...all,profiles:[{...p,enabled:true,groupId:-1}]});
   assert.equal(normalized.profiles[0].enabled,false);
+});
+
+test("绑定组时记录实际组线索，无标题组不留线索，prune 同步改名并在关组时清除，导出与新会话处理各不相同", () => {
+  const {c,p} = setup(), live = [{id:7,title:" Real ",color:"green"}];
+  p.enabled = false; p.groupId = null;
+  const bound = edit(c,{type:"setting",id:p.id,key:"groupId",value:7},tabs,live).profiles[0];
+  assert.deepEqual(bound.groupHint,{title:"Real",color:"green"});
+  assert.equal(edit(c,{type:"setting",id:p.id,key:"groupId",value:7},tabs,[{id:7,title:"  ",color:"blue"}]).profiles[0].groupHint,null);
+  prune({profiles:[bound]},tabs,[{id:7,title:"Renamed",color:"pink"}]);
+  assert.deepEqual(bound.groupHint,{title:"Renamed",color:"pink"});
+  const removed = {profiles:[structuredClone(bound)]}; prune(removed,[],[]);
+  assert.equal(removed.profiles[0].groupId,null); assert.equal(removed.profiles[0].groupHint,null);
+  const waiting = {profiles:[{...structuredClone(bound),groupId:null}]}; prune(waiting,[],[]);
+  assert.deepEqual(waiting.profiles[0].groupHint,{title:"Renamed",color:"pink"});
+  const config = {paused:false,profiles:[{...structuredClone(bound),enabled:true},{...structuredClone(bound),id:"b",enabled:false}]};
+  const exported = JSON.parse(exportConfig(config)).config.profiles;
+  assert.ok(exported.every(item => item.groupId === null && item.groupHint === null));
+  const fresh = resetForNewSession(config).profiles;
+  assert.deepEqual(fresh[0].groupHint,{title:"Renamed",color:"pink"}); assert.equal(fresh[0].enabled,false); assert.equal(fresh[0].groupId,null);
+  assert.equal(fresh[1].groupHint,null);
+  assert.equal(normalize({paused:false,profiles:[{...bound,groupHint:{title:"  ",color:"blue"}}]}).profiles[0].groupHint,null);
 });

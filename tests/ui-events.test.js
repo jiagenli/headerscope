@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { getByRole, getAllByRole, getByLabelText, getAllByLabelText, queryByRole, within } from "@testing-library/dom";
 import userEvent from "@testing-library/user-event";
-import { defaults, edit, history, commit, step, prune } from "../core/state.js";
-import { compileRules, pageMatches, simulateRequest } from "../core/rules-compiler.js";
+import { defaults, history } from "../core/state.js";
+import { simulateRequest } from "../core/rules-compiler.js";
+import { harness } from "./helpers/fake-chrome.js";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://extension.test/", pretendToBeVisual: true });
 for (const key of ["window", "document", "navigator", "location", "HTMLElement", "Element", "Node", "DocumentFragment",
@@ -28,76 +29,42 @@ const byRole = (role, name) => getByRole(document.body, role, { name, exact: tru
 const button = name => byRole("button", name);
 const field = name => getByLabelText(document.body, name, { exact: true });
 
-async function setup(t, { search = "", config = defaults(), groups = [{id:10,title:"Blue",color:"blue"},{id:20,title:"",color:"green"}], simulate = data => simulateRequest(data.entries, data.request) } = {}) {
+async function setup(t, { search = "", config = defaults(), groups = [{id:10,title:"Blue",color:"blue",windowId:1},{id:20,title:"",color:"green",windowId:1}], simulate = data => simulateRequest(data.entries, data.request, data.ruleIds) } = {}) {
   dom.reconfigure({ url: "https://extension.test/" + search });
-  let book = history(config), receive, handler;
-  const messages = [], disconnected = [];
-  const tabs = [{ id: 1, title: "Page one", url: "https://app.test/", groupId: 10 }, { id: 2, title: "Page two", url: "https://second.test/", groupId: 20 }];
-  function snapshot() {
-    for (const cfg of [...book.past,book.current,...book.future]) prune(cfg,tabs,groups);
-    const entries = compileRules(book.current, tabs);
-    return { config: structuredClone(book.current), tabs: structuredClone(tabs), groups: structuredClone(groups), errors: {}, canUndo: !!book.past.length,
-      canRedo: !!book.future.length, active: [...new Set(entries.map(entry => entry.profileId))],
-      byTab: Object.fromEntries(tabs.map(tab => [tab.id, [...new Set(pageMatches(entries, tab).map(entry => entry.profileId))].map(id => ({ id, headers: 1 }))])) };
-  }
-  globalThis.chrome = {
-    storage: { local: { get: async () => ({}), set: async value => { chrome.savedTheme = value.theme; } } },
-    tabs: { query: async () => [tabs[0]], create: async value => { chrome.createdTab = value.url; } },
-    runtime: {
-      getURL: path => "https://extension.test/" + path,
-      connect: () => ({
-        onMessage: { addListener: fn => { receive = fn; queueMicrotask(() => receive({ snapshot: snapshot() })); } },
-        onDisconnect: { addListener() {} },
-        disconnect() { disconnected.push(true); }
-      }),
-      sendMessage: async message => {
-        messages.push(message);
-        if (message.type === "testRequest") {
-          if (handler) return handler(message);
-          const entries = compileRules(book.current, tabs);
-          const request = { ...message, type: message.resourceType };
-          return { entries, request, names: Object.fromEntries(book.current.profiles.map(profile => [profile.id, profile.name])),
-            nativeIds: simulateRequest(entries, request).matchedRuleIds };
-        }
-        if (message.type === "createGroup") {
-          const p=book.current.profiles.find(p=>p.id===message.id), groupId=100+groups.length;
-          groups.push({id:groupId,title:p.name,color:p.color});
-          tabs.find(tab=>tab.id===message.tabId).groupId=groupId;
-          message={type:"setting",id:p.id,key:"groupId",value:groupId};
-        }
-        if (["undo", "redo"].includes(message.type)) book = step(book, message.type);
-        else {
-          const coalesce = message.editSession ? JSON.stringify([message.id, message.side, message.row, message.key, message.editSession]) : null;
-          book = commit(book, edit(book.current, message, tabs, groups), coalesce);
-        }
-        const result = { snapshot: snapshot() };
-        receive(result);
-        return result;
-      }
-    }
-  };
+  const tabs = [{ id: 1, title: "Page one", url: "https://app.test/", groupId: 10, active: true, windowId: 1 },
+    { id: 2, title: "Page two", url: "https://second.test/", groupId: 20, active: false, windowId: 1 }];
+  const fake = harness({ groupMode: false, tabs, groups, epoch: "ui-test" });
+  fake.api.storage.local.data.book = history(config);
+  await import("../background.js?ui=" + crypto.randomUUID());
   document.body.innerHTML = '<div id="root"></div>';
   const root = createRoot(document.getElementById("root"));
+  let latest = null;
+  const track = () => fake.ports.forEach(port => { if (!port.tracked) { port.tracked = true; port.onMessage.addListener(m => { if (m.snapshot) latest = m.snapshot; }); } });
+  const settle = () => act(async () => { track(); await fake.message({ type: "read" }); });
   await act(async () => root.render(createElement(App, { simulate })));
-  const user = userEvent.setup({ document, pointerEventsCheck: 0 });
+  for (let i = 0; i < 50 && !fake.ports.length; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 2)); });
+  await settle();
+  const raw = userEvent.setup({ document, pointerEventsCheck: 0 });
+  const user = Object.fromEntries(["click", "type", "keyboard", "paste", "upload", "clear"].map(name =>
+    [name, async (...args) => { const result = await raw[name](...args); await fake.message({ type: "read" }); return result; }]));
   t.after(async () => {
     await act(async () => root.unmount());
-    assert.equal(disconnected.length, 1, "组件卸载时断开扩展端口");
+    assert.equal(fake.disconnects.length, 1, "组件卸载时断开扩展端口");
     document.body.innerHTML = "";
   });
+  const run = action => act(async () => { await action(); });
   return {
-    user, tabs, groups, messages,
-    get config() { return book.current; },
-    get past() { return book.past; },
-    click: async name => act(async () => user.click(button(name))),
-    type: async (name, value) => act(async () => user.type(field(name), value)),
+    user, tabs, groups, fake, messages: fake.sentMessages, settle,
+    get config() { return fake.api.storage.local.data.book.current; },
+    get past() { return fake.api.storage.local.data.book.past; },
+    click: async name => run(() => user.click(button(name))),
+    type: async (name, value) => run(() => user.type(field(name), value)),
     choose: async (name, option) => {
       await act(async () => user.click(field(name)));
-      await act(async () => user.click(byRole("option", option)));
+      await run(() => user.click(byRole("option", option)));
     },
-    broadcast: async () => act(async () => receive({ snapshot: snapshot() })),
-    handleTest(fn) { handler = fn; },
-    snapshot
+    broadcast: settle,
+    snapshot: () => latest
   };
 }
 
@@ -191,7 +158,7 @@ test("全局暂停、恢复、双主题和侧栏折叠通过 React 事件生效"
   assert.equal(document.querySelector(".global-paused"), null);
   await h.click("切换明暗主题");
   assert.equal(document.documentElement.dataset.theme, "dark");
-  assert.equal(chrome.savedTheme, "dark");
+  assert.equal(chrome.storage.local.data.theme, "dark");
   await h.click("折叠或展开侧栏");
   assert.ok(document.querySelector(".collapsed"));
   await h.click("折叠或展开侧栏");
@@ -337,7 +304,7 @@ test("导入原生 JSON 需要确认，更多菜单打开独立编辑页并保�
   const h = await setup(t);
   await h.click("更多操作");
   await act(async () => h.user.click(byRole("menuitem", "在独立标签页打开")));
-  assert.equal(chrome.createdTab, "https://extension.test/index.html?editor=1&tab=1");
+  assert.equal(chrome.createdTab, "chrome-extension://test/index.html?editor=1&tab=1");
   const imported = defaults();
   imported.profiles[0].name = "Imported";
   const { exportConfig } = await import("../core/state.js");
@@ -376,11 +343,11 @@ test("新建 Profile 默认全局，切跟随组自动选当前组，一键建�
   assert.ok(h.snapshot().byTab[1].some(hit=>hit.id===p.id)); assert.ok(!h.snapshot().byTab[2].some(hit=>hit.id===p.id));
   await h.click("已启用"); await h.click("将当前页建组并绑定");
   assert.deepEqual(h.messages.at(-1),{type:"createGroup",id:p.id,tabId:1});
-  p=h.config.profiles.at(-1); assert.equal(p.enabled,true); assert.equal(p.groupId,102);
+  p=h.config.profiles.at(-1); assert.equal(p.enabled,true); assert.equal(p.groupId,h.groups.at(-1).id);
   assert.equal(h.groups.at(-1).title,"Fresh"); assert.equal(h.groups.at(-1).color,"blue");
   const toggle=getByRole(document.body,"switch",{name:"启用 Profile Fresh"});
   await act(async()=>h.user.click(toggle)); assert.equal(h.config.profiles.at(-1).enabled,false);
-  assert.equal(h.config.profiles.at(-1).groupId,102);
+  assert.equal(h.config.profiles.at(-1).groupId,h.groups.at(-1).id);
   await act(async()=>h.user.click(toggle)); assert.equal(h.config.profiles.at(-1).enabled,true);
 });
 
@@ -432,5 +399,52 @@ test("没有现存标签组时主按钮、侧栏开关与一键建组均可直�
   assert.equal(h.config.profiles[0].enabled,false); assert.equal(h.config.profiles[0].groupId,null);
   assert.match(field("目标标签组").textContent,/选择标签组/);
   await act(async()=>h.user.click(toggle));
-  assert.equal(h.config.profiles[0].enabled,true); assert.equal(h.config.profiles[0].groupId,100);
+  assert.equal(h.config.profiles[0].enabled,true); assert.equal(h.config.profiles[0].groupId,h.groups.at(-1).id);
+});
+
+test("正在编辑的 Profile 被其他窗口删除时关闭弹窗并提示，主界面保持可用", async t => {
+  const h = await setup(t), doomed = h.config.profiles[0].id;
+  await h.click("操作 Development");
+  await act(async () => h.user.click(byRole("menuitem", "编辑 Profile")));
+  assert.ok(byRole("dialog", "编辑 Profile"));
+  await act(async () => { await h.fake.message({ type: "delete", id: doomed }); });
+  assert.equal(queryByRole(document.body, "dialog"), null);
+  assert.ok(document.querySelector(".app"));
+  assert.match(document.body.textContent, /正在编辑的 Profile 已被移除/);
+  assert.equal(queryByRole(document.body, "button", { name: "操作 Development" }), null);
+  assert.ok(button("操作 CORS Testing"));
+});
+
+test("Chrome 命中的规则与本地模拟不一致时，Header 结果以 Chrome 为准并如实标注", async t => {
+  const h = await setup(t);
+  await h.click("跟随标签组"); await h.click("启用 Profile");
+  const dnr = h.fake.api.declarativeNetRequest;
+  dnr.testMatchOutcome = async () => ({ matchedRules: [] });
+  await h.click("更多操作");
+  await act(async () => h.user.click(byRole("menuitem", "测试命中")));
+  await h.click("测试命中");
+  let text = document.querySelector("pre").textContent;
+  assert.match(text, /命中 Profile  ·  无/); assert.match(text, /Request headers\n无修改/);
+  assert.match(text, /模拟规则 ID  ·  1\nChrome 核验有差异/); assert.match(text, /以 Chrome 为准/);
+  dnr.testMatchOutcome = async () => ({ matchedRules: [{ ruleId: 1, rulesetId: "_session" }] });
+  await h.choose("模拟上下文", "未绑定普通 Tab");
+  await h.click("测试命中");
+  text = document.querySelector("pre").textContent;
+  assert.match(text, /SET  x-environment: dev/); assert.match(text, /模拟规则 ID  ·  无\nChrome 核验有差异  ·  1/);
+});
+
+test("复选框只发送单项增删，另一窗口刚勾选的方法不会被旧快照覆盖", async t => {
+  const h = await setup(t), id = h.config.profiles[0].id, original = chrome.runtime.sendMessage;
+  await h.click("Filters 0");
+  let held;
+  chrome.runtime.sendMessage = message => new Promise(resolve => { held = { message, resolve }; });
+  await act(async () => h.user.click(field("POST")));
+  await act(async () => { await h.fake.message({ type: "toggleChoice", id, key: "requestMethods", value: "get", checked: true }); });
+  assert.deepEqual(held.message, { type: "toggleChoice", id, key: "requestMethods", value: "post", checked: true });
+  await act(async () => held.resolve(await original(held.message)));
+  assert.deepEqual(h.config.profiles[0].requestMethods, ["get", "post"]);
+  chrome.runtime.sendMessage = original;
+  await h.click("仅接口 (XHR/Fetch)");
+  assert.deepEqual(h.config.profiles[0].resourceTypes, ["xmlhttprequest"]);
+  assert.equal(field("webtransport").checked, false);
 });

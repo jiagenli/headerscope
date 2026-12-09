@@ -81,7 +81,8 @@ export function compileRules(config, tabs) {
 
 // Entries arrive in descending DNR priority. A set or append admits only
 // lower appends from this extension. A remove locks the name completely.
-export function simulateRequest(entries, request) {
+// `ruleIds` replaces local condition matching with a trusted list, such as Chrome's own match result.
+export function simulateRequest(entries, request, ruleIds) {
   const url = new URL(request.url);
   if (!["http:","https:","ws:","wss:"].includes(url.protocol)) throw Error("请输入 HTTP(S) 或 WS(S) URL");
   url.hash = "";
@@ -92,7 +93,7 @@ export function simulateRequest(entries, request) {
   const operations = {requestHeaders:[], responseHeaders:[]};
   const locks = {requestHeaders:new Map(),responseHeaders:new Map()};
   for (const {profileId,rule} of entries) {
-    if (!matchesCondition(rule.condition,context,url,host)) continue;
+    if (ruleIds ? !ruleIds.includes(rule.id) : !matchesCondition(rule.condition,context,url,host)) continue;
     matchedRuleIds.push(rule.id);
     profileIds.add(profileId);
     const side = rule.action.requestHeaders ? "requestHeaders" : "responseHeaders";

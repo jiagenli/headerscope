@@ -17,6 +17,12 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Check tag matches manifest version
+        run: |
+          [ "${GITHUB_REF_NAME}" = "v$(node -p 'require("./manifest.json").version')" ] || {
+            echo "Tag ${GITHUB_REF_NAME} does not match manifest version" >&2
+            exit 1
+          }
       - run: npm ci
       - run: npm run build
       - run: npm test

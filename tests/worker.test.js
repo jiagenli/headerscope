@@ -1,79 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {defaults,history} from "../core/state.js";
+import {event,harness,boot} from "./helpers/fake-chrome.js";
 
-function event() {
-  const listeners = [];
-  return {addListener(fn) { listeners.push(fn); }, emit(...args) { listeners.forEach(fn => fn(...args)); }};
-}
-function area() {
-  const data = {};
-  return {data, async get(keys) {
-    return structuredClone(Object.fromEntries([keys].flat().filter(k => k in data).map(k => [k,data[k]])));
-  }, async set(changes) { Object.assign(data,structuredClone(changes)); }};
-}
-function harness({groupMode = true} = {}) {
-  const tabs = [{id:1,url:"https://app.test/",title:"同名页面",groupId:10,active:true,windowId:1},{id:2,url:"https://app.test/",title:"同名页面",groupId:20,active:false,windowId:1}];
-  const groups = [{id:10,title:"Blue",color:"blue",windowId:1},{id:20,title:"Green",color:"green",windowId:1}];
-  const groupCalls=[], updateCalls=[]; let nextGroupId=100;
-  const rules = [], texts = new Map(), backgrounds = new Map(), titles = new Map(), icons = new Map();
-  let writers = 0;
-  const api = {
-    tabs:{query:async query => query.active ? tabs.filter(t => t.active && (!query.lastFocusedWindow || t.windowId === api.focusedWindow)) : tabs,
-      async group(args) {
-        groupCalls.push(args); if (api.refuseGrouping) throw Error("Grouping refused");
-        const id=nextGroupId++; groups.push({id,title:"",color:"grey",windowId:1});
-        for (const tab of tabs) if (args.tabIds.includes(tab.id)) tab.groupId=id;
-        return id;
-      },
-      async ungroup(ids) {
-        for (const tab of tabs) if (ids.includes(tab.id)) tab.groupId=-1;
-        for (let i=groups.length-1;i>=0;i--) if (!tabs.some(t=>t.groupId===groups[i].id)) groups.splice(i,1);
-      }
-    },
-    tabGroups:{query:async()=>groups,async update(id,props) {
-      updateCalls.push({id,...props}); if (api.refuseGroupUpdate) throw Error("Group update refused");
-      Object.assign(groups.find(g=>g.id===id),props);
-    }},
-    windows:{},focusedWindow:1,
-    storage:{local:area(),session:area()},action:{
-      async setBadgeText({tabId,text}) { texts.set(tabId,text); },
-      async setBadgeBackgroundColor({tabId,color}) { backgrounds.set(tabId,color); },
-      async setTitle({tabId,title}) { titles.set(tabId,title); },
-      async setIcon({tabId,path}) { icons.set(tabId,structuredClone(path)); }
-    },runtime:{getURL:path => "chrome-extension://test/"+path},declarativeNetRequest:{
-      async getSessionRules() { return structuredClone(rules); },
-      async updateSessionRules({removeRuleIds,addRules}) {
-        assert.equal(++writers,1);
-        try {
-          await new Promise(resolve => setTimeout(resolve,1));
-          assert.deepEqual(removeRuleIds,rules.map(r => r.id)); assert.equal(new Set(addRules.map(r => r.id)).size,addRules.length);
-          if (api.refuse) throw Error("DNR refused");
-          rules.splice(0,rules.length,...structuredClone(addRules));
-        } finally { writers--; }
-      }
-    }
-  };
-  for (const [name,events] of Object.entries({runtime:"onMessage onConnect onStartup onInstalled",
-    tabs:"onCreated onRemoved onUpdated onReplaced onAttached onDetached onActivated",windows:"onFocusChanged",
-    tabGroups:"onCreated onUpdated onRemoved",declarativeNetRequest:"onRuleMatchedDebug"})) {
-    for (const key of events.split(" ")) api[name][key] = event();
-  }
-  if (groupMode) {
-    const config = defaults();
-    for (const p of config.profiles) p.tabScope = "group";
-    api.storage.local.data.book = history(config);
-  }
-  globalThis.chrome = api;
-  const message = m => new Promise(resolve => api.runtime.onMessage.emit(m,{},resolve));
-  const send = async (type, props={}) => {
-    const result = await message({type,...props}); assert.ok(!result.error,result.error); return result.snapshot;
-  };
-  return {api,tabs,groups,groupCalls,updateCalls,rules,texts,backgrounds,titles,icons,send,message};
-}
-async function boot(options) {
-  const h = harness(options); await import("../background.js?test="+crypto.randomUUID()); return h;
-}
 test("Worker 串行处理重复选组，组内新页与拖入拖出自动更新，空组规则归零",async () => {
   const {api,tabs,rules,texts,backgrounds,send} = await boot();
   const id=(await send("read")).config.profiles[0].id;
@@ -101,6 +29,7 @@ test("会话内 Worker 重载保留绑定，浏览器新会话拒绝 ID 复用�
   await import("../background.js?restart="+crypto.randomUUID());
   assert.equal((await next.send("read")).config.profiles[0].groupId,10);
   delete next.api.storage.session.data.epoch;
+  next.groups[0].title = "Id reused by another group";
   next.api.runtime.onStartup.emit();
   const s = await next.send("read"); assert.equal(s.config.profiles[0].groupId,null); assert.equal(s.canUndo,false);
   assert.deepEqual(next.rules,[]); assert.equal(rules.length,1);
@@ -282,8 +211,8 @@ test("新建 Tab、停用当前页和 Worker 重启都会同步图标，零 Tab 
   assert.equal(next.titles.get(undefined),"HeaderScope · 全局已暂停");
 });
 
-test("setIcon 期间 Tab 关闭不会中断同步，其他图标错误会返回调用方",async () => {
-  const {api,icons,message,send} = await boot();
+test("setIcon 期间 Tab 关闭不会中断同步，配置提交后图标错误不回滚也不阻塞后续命令",async () => {
+  const {api,icons,rules,message,send} = await boot();
   const p = (await send("read")).config.profiles[0], original = api.action.setIcon;
   api.action.setIcon = async args => {
     if (args.tabId === 1) throw Error("No tab with id: 1.");
@@ -292,10 +221,15 @@ test("setIcon 期间 Tab 关闭不会中断同步，其他图标错误会返回�
   await send("setting",{id:p.id,key:"groupId",value:10});
   expectIcon(icons,2,false);
   api.action.setIcon = async () => { throw Error("Could not load action icon"); };
-  const result = await message({type:"setting",id:p.id,key:"groupId",value:null});
-  assert.match(result.error,/Could not load action icon/);
+  const unbound = await message({type:"setting",id:p.id,key:"groupId",value:null});
+  assert.ok(!unbound.error); assert.equal(unbound.snapshot.config.profiles[0].groupId,null);
+  assert.deepEqual(rules,[]);
+  const created = await message({type:"create",name:"QA"});
+  assert.ok(!created.error); assert.equal(created.snapshot.config.profiles.filter(item => item.name === "QA").length,1);
   api.action.setIcon = original;
-  await send("read"); expectIcon(icons,1,false);
+  const state = await send("read");
+  assert.equal(state.config.profiles.filter(item => item.name === "QA").length,1);
+  expectIcon(icons,1,false);
 });
 
 test("单个 Profile 更换关联组只命中新组，关组后 Undo 不泄漏",async () => {
@@ -330,7 +264,7 @@ test("旧数据在新浏览器会话保留自定义 Header，清除失效 ID 后
   await h.send("setting",{id:p.id,key:"groupId",value:10});
   const book = h.api.storage.local.data.book;
   book.current.profiles[0].groupIds = [7]; book.current.profiles[0].requestHeaders[0].value = "custom config";
-  delete h.api.storage.session.data.epoch;
+  delete h.api.storage.session.data.epoch; h.groups[0].title = "Renamed after restart";
   h.api.runtime.onStartup.emit();
   const s = await h.send("read"); assert.equal(s.canUndo,false);
   assert.equal(s.config.profiles[0].requestHeaders[0].value,"custom config");
@@ -626,4 +560,218 @@ test("浏览器重启自动重连同名同色恢复的标签组（含延迟恢�
   assert.equal(afterClick.config.profiles[0].enabled,true);
   assert.equal(afterClick.config.profiles[0].groupId,100);
   assert.deepEqual(fresh.rules[0].condition.tabIds,[1]);
+});
+
+async function restartFrom(h, {groups = [], tabGroups = []} = {}) {
+  const next = harness({groupMode:false});
+  Object.assign(next.api.storage.local.data,structuredClone(h.api.storage.local.data));
+  next.groups.splice(0,next.groups.length,...groups);
+  next.tabs.forEach((t,i) => { t.groupId = tabGroups[i] ?? -1; });
+  await import("../background.js?restart-from="+crypto.randomUUID());
+  return next;
+}
+const storedProfile = (h,index = 0) => h.api.storage.local.data.book.current.profiles[index];
+
+test("重启后只按实际绑定组的标题与颜色恢复，绝不拿 Profile 自己的名称和颜色猜组",async () => {
+  const h = await boot(), p = (await h.send("read")).config.profiles[0];
+  Object.assign(h.groups[0],{title:"Manually bound",color:"green"});
+  await h.send("setting",{id:p.id,key:"groupId",value:10});
+  assert.deepEqual(storedProfile(h).groupHint,{title:"Manually bound",color:"green"});
+  const next = await restartFrom(h,{groups:[{id:50,title:"Development",color:"blue",windowId:1},{id:51,title:"Manually bound",color:"green",windowId:1}],tabGroups:[50,51]});
+  const state = await next.send("read");
+  assert.equal(state.config.profiles[0].groupId,51); assert.equal(state.config.profiles[0].enabled,true);
+  assert.deepEqual(next.rules.map(r => r.condition.tabIds),[[2]]);
+});
+
+test("同名同色多组、无标题组或线索缺失时重启后保持未启用，歧义消除后才恢复",async () => {
+  const h = await boot(), p = (await h.send("read")).config.profiles[0];
+  await h.send("setting",{id:p.id,key:"groupId",value:10});
+  const dup = await restartFrom(h,{groups:[{id:60,title:"Blue",color:"blue",windowId:1},{id:61,title:"Blue",color:"blue",windowId:1}],tabGroups:[60,61]});
+  assert.equal((await dup.send("read")).config.profiles[0].enabled,false); assert.deepEqual(dup.rules,[]);
+  assert.deepEqual(dup.api.storage.local.data.pendingRestore,[p.id]);
+  dup.groups.pop(); dup.tabs[1].groupId = -1; dup.api.tabGroups.onRemoved.emit({id:61});
+  await eventually(() => assert.deepEqual(dup.rules.map(r => r.condition.tabIds),[[1]]));
+  assert.deepEqual(dup.api.storage.local.data.pendingRestore,[]);
+
+  const plain = await boot(), q = (await plain.send("read")).config.profiles[0];
+  plain.groups[1].title = "";
+  await plain.send("setting",{id:q.id,key:"groupId",value:20});
+  assert.equal(storedProfile(plain).groupHint,null);
+  const untitled = await restartFrom(plain,{groups:[{id:70,title:"",color:"green",windowId:1}],tabGroups:[70]});
+  assert.equal((await untitled.send("read")).config.profiles[0].enabled,false); assert.deepEqual(untitled.rules,[]);
+  assert.deepEqual(untitled.api.storage.local.data.pendingRestore,[]);
+});
+
+test("会话内原生组改名变色同步线索，关组或清空成员后线索清除，导出不带本地线索",async () => {
+  const h = await boot(), p = (await h.send("read")).config.profiles[0];
+  await h.send("setting",{id:p.id,key:"groupId",value:10});
+  Object.assign(h.groups[0],{title:"Renamed",color:"pink"}); h.api.tabGroups.onUpdated.emit(h.groups[0]);
+  await eventually(() => assert.deepEqual(storedProfile(h).groupHint,{title:"Renamed",color:"pink"}));
+  const {exportConfig} = await import("../core/state.js");
+  const exported = JSON.parse(exportConfig(storedProfile(h) && h.api.storage.local.data.book.current)).config.profiles[0];
+  assert.equal(exported.groupHint,null); assert.equal(exported.groupId,null);
+  h.tabs[0].groupId = -1; h.groups.splice(0,1); h.api.tabGroups.onRemoved.emit({id:10});
+  await eventually(() => { assert.equal(storedProfile(h).groupId,null); assert.equal(storedProfile(h).groupHint,null); });
+});
+
+test("待恢复队列在规则与配置一并落盘后才确认，失败命令和无关编辑不会消费",async () => {
+  const h = await boot(), [p,q] = (await h.send("read")).config.profiles;
+  await h.send("setting",{id:p.id,key:"groupId",value:10});
+  const next = await restartFrom(h);
+  await next.send("read");
+  assert.deepEqual(next.api.storage.local.data.pendingRestore,[p.id]);
+  assert.ok((await next.message({type:"pattern",id:p.id,mode:"regex",value:"("})).error);
+  assert.ok((await next.message({type:"row",id:"missing",side:"requestHeaders",row:"x",key:"value",value:"1"})).error);
+  await next.send("setting",{id:q.id,key:"badge",value:"QA"});
+  assert.deepEqual(next.api.storage.local.data.pendingRestore,[p.id]);
+  next.groups.push({id:99,title:"Blue",color:"blue",windowId:1}); next.tabs[0].groupId = 99;
+  next.api.refuse = true;
+  assert.match((await next.message({type:"read"})).error,/refused/);
+  assert.deepEqual(next.api.storage.local.data.pendingRestore,[p.id]); assert.equal(storedProfile(next).enabled,false);
+  next.api.refuse = false;
+  const state = await next.send("read");
+  assert.equal(state.config.profiles[0].groupId,99); assert.deepEqual(next.rules.map(r => r.condition.tabIds),[[1]]);
+  assert.deepEqual(next.api.storage.local.data.pendingRestore,[]);
+});
+
+test("只有对该 Profile 的启停、选组、范围切换、删除或整表导入才取消其待恢复项",async () => {
+  const h = await boot(), [p,q] = (await h.send("read")).config.profiles;
+  await h.send("setting",{id:p.id,key:"groupId",value:10}); await h.send("setting",{id:q.id,key:"groupId",value:20});
+  const start = () => restartFrom(h);
+  const pending = async next => { await next.send("read"); return next.api.storage.local.data.pendingRestore; };
+  let next = await start(); assert.equal((await pending(next)).length,2);
+  await next.send("setting",{id:p.id,key:"enabled",value:false});
+  assert.deepEqual(next.api.storage.local.data.pendingRestore,[q.id]);
+  await next.send("delete",{id:q.id}); assert.deepEqual(next.api.storage.local.data.pendingRestore,[]);
+  next = await start(); await pending(next);
+  await next.send("setting",{id:p.id,key:"tabScope",value:"all"});
+  assert.deepEqual(next.api.storage.local.data.pendingRestore,[q.id]);
+  await next.send("import",{json:(await import("../core/state.js")).exportConfig(next.api.storage.local.data.book.current)});
+  assert.deepEqual(next.api.storage.local.data.pendingRestore,[]);
+});
+
+test("启用只由后台决策：显式 tabId 已关闭时报错，绝不回退到焦点页",async () => {
+  const h = await boot(), p = (await h.send("read")).config.profiles[0];
+  h.tabs[0].groupId = -1;
+  const reply = await h.message({type:"setting",id:p.id,key:"enabled",value:true,tabId:404});
+  assert.match(reply.error,/目标标签页已关闭/);
+  assert.equal(h.groupCalls.length,0); assert.deepEqual(h.rules,[]); assert.equal(h.tabs[0].groupId,-1);
+});
+
+test("未分组目标页原地建组并启用，不吸纳另一窗口的同名同色组",async () => {
+  const tabs = [{id:1,url:"https://app.test/",title:"one",groupId:-1,active:true,windowId:1},{id:2,url:"https://other.test/",title:"two",groupId:20,active:false,windowId:2}];
+  const groups = [{id:20,title:"Development",color:"blue",windowId:2}];
+  const h = await boot({tabs,groups}), p = (await h.send("read")).config.profiles[0];
+  const state = await h.send("setting",{id:p.id,key:"enabled",value:true,tabId:1});
+  assert.deepEqual(h.groupCalls,[{tabIds:[1],createProperties:{windowId:1}}]);
+  assert.notEqual(state.config.profiles[0].groupId,20); assert.equal(state.config.profiles[0].enabled,true);
+  assert.deepEqual(h.rules.map(r => r.condition.tabIds),[[1]]);
+});
+
+test("没有网页目标时仅凭唯一线索重连，否则给出明确提示",async () => {
+  const h = await boot(), p = (await h.send("read")).config.profiles[0];
+  await h.send("setting",{id:p.id,key:"groupId",value:10});
+  const next = await restartFrom(h,{groups:[{id:60,title:"Blue",color:"blue",windowId:1},{id:61,title:"Blue",color:"blue",windowId:1}],tabGroups:[60,61]});
+  await next.send("read");
+  await next.send("setting",{id:p.id,key:"tabScope",value:"all"});
+  await next.send("setting",{id:p.id,key:"tabScope",value:"group",tabId:null});
+  assert.match((await next.message({type:"setting",id:p.id,key:"enabled",value:true,tabId:null})).error,/请先切到目标网页标签页/);
+  next.groups.pop(); next.tabs[1].groupId = -1;
+  const state = await next.send("setting",{id:p.id,key:"enabled",value:true,tabId:null});
+  assert.equal(state.config.profiles[0].groupId,60); assert.equal(next.groupCalls.length,0);
+});
+
+test("导航使单 Tab 的原生角标覆盖被清除后，未命中页也会强制重绘空角标",async () => {
+  const h = await boot(), p = (await h.send("read")).config.profiles[0];
+  await h.send("setting",{id:p.id,key:"groupId",value:10});
+  assert.equal(h.texts.get(2),"");
+  h.texts.delete(2); h.icons.delete(2);
+  h.api.tabs.onUpdated.emit(2,{status:"loading"});
+  await eventually(() => { assert.equal(h.texts.get(2),""); expectIcon(h.icons,2,false); });
+});
+
+test("存储配额写满时裁剪撤销历史，全局暂停和关闭规则仍能提交",async () => {
+  const h = await boot(), p = (await h.send("read")).config.profiles[0];
+  await h.send("setting",{id:p.id,key:"groupId",value:10});
+  for (const value of ["a","b","c","d"]) await h.send("row",{id:p.id,side:"requestHeaders",row:p.requestHeaders[0].id,key:"comment",value:value.repeat(2000)});
+  const pastBefore = h.api.storage.local.data.book.past.length;
+  h.api.storage.local.limit = JSON.stringify(h.api.storage.local.data).length + 200;
+  assert.equal(h.rules.length,1);
+  const state = await h.send("global",{value:true});
+  assert.equal(state.config.paused,true); assert.deepEqual(h.rules,[]);
+  assert.equal(h.api.storage.local.data.book.current.paused,true);
+  assert.ok(h.api.storage.local.data.book.past.length < pastBefore + 1);
+});
+
+test("建组前预检 RE2，建组后失败把标签页移回原组，原本无组才取消分组",async () => {
+  const h = await boot({}), p = (await h.send("read")).config.profiles[0];
+  h.tabs.push({id:3,url:"https://app.test/c",title:"three",groupId:10,active:false,windowId:1});
+  h.api.refuse = true;
+  assert.match((await h.message({type:"createGroup",id:p.id,tabId:1})).error,/refused/);
+  assert.equal(h.tabs[0].groupId,10); assert.ok(h.groups.some(g => g.id === 10)); assert.ok(!h.groups.some(g => g.id >= 100));
+  assert.equal(storedProfile(h).groupId,null);
+  h.tabs[0].groupId = -1;
+  assert.match((await h.message({type:"createGroup",id:p.id,tabId:1})).error,/refused/);
+  assert.equal(h.tabs[0].groupId,-1); assert.ok(!h.groups.some(g => g.id >= 100));
+  h.api.refuse = false;
+  await h.send("pattern",{id:p.id,mode:"regex",value:"/api"});
+  h.api.declarativeNetRequest.isRegexSupported = async () => ({isSupported:false,reason:"syntaxError"});
+  const calls = h.groupCalls.length;
+  assert.match((await h.message({type:"createGroup",id:p.id,tabId:1})).error,/RE2/);
+  assert.equal(h.groupCalls.length,calls);
+});
+
+test("建组后配置落盘失败同样移回原组并恢复规则",async () => {
+  const h = await boot({}), p = (await h.send("read")).config.profiles[0];
+  h.tabs.push({id:3,url:"https://app.test/c",title:"three",groupId:10,active:false,windowId:1});
+  const save = h.api.storage.local.set;
+  h.api.storage.local.set = async () => { throw Error("disk failure"); };
+  assert.match((await h.message({type:"createGroup",id:p.id,tabId:1})).error,/disk failure/);
+  assert.equal(h.tabs[0].groupId,10); assert.deepEqual(h.rules,[]);
+  h.api.storage.local.set = save;
+  assert.equal((await h.send("createGroup",{id:p.id,tabId:1})).config.profiles[0].enabled,true);
+});
+
+test("复选框单项增删不会覆盖另一窗口刚勾选的项",async () => {
+  const h = await boot(), p = (await h.send("read")).config.profiles[0];
+  await Promise.all([
+    h.send("toggleChoice",{id:p.id,key:"requestMethods",value:"post",checked:true}),
+    h.send("toggleChoice",{id:p.id,key:"requestMethods",value:"get",checked:true}),
+    h.send("toggleChoice",{id:p.id,key:"resourceTypes",value:"webtransport",checked:true})
+  ]);
+  const saved = storedProfile(h);
+  assert.deepEqual(saved.requestMethods,["get","post"]); assert.deepEqual(saved.resourceTypes,["webtransport"]);
+  await h.send("toggleChoice",{id:p.id,key:"requestMethods",value:"post",checked:false});
+  assert.deepEqual(storedProfile(h).requestMethods,["get"]);
+  assert.ok((await h.message({type:"toggleChoice",id:p.id,key:"requestMethods",value:"TRACE",checked:true})).error);
+  assert.ok((await h.message({type:"toggleChoice",id:p.id,key:"constructor",value:"x",checked:true})).error);
+});
+
+test("重排期间入队的旧规则命中事件按入队时的签名丢弃，不会记到新 Profile",async () => {
+  const h = await boot({groupMode:false}), [a,b] = (await h.send("read")).config.profiles;
+  for (const [p,domain] of [[a,"a.test"],[b,"b.test"]]) {
+    await h.send("domain",{id:p.id,key:"requestDomains",value:domain,add:true});
+    await h.send("setting",{id:p.id,key:"enabled",value:true});
+  }
+  const dnr = h.api.declarativeNetRequest, update = dnr.updateSessionRules.bind(dnr);
+  let release; const gate = new Promise(resolve => { release = resolve; });
+  let entered; const started = new Promise(resolve => { entered = resolve; });
+  dnr.updateSessionRules = async args => { entered(); await gate; return update(args); };
+  const moving = h.message({type:"moveProfile",id:a.id,delta:1});
+  await started;
+  dnr.onRuleMatchedDebug.emit({request:{tabId:1},rule:{ruleId:1}});
+  release(); assert.ok(!(await moving).error);
+  const state = await h.send("read");
+  assert.deepEqual(state.byTab[1],[]); assert.deepEqual(h.api.storage.session.data.observations.hits,{});
+});
+
+test("测试器对未绑定 Tab 不伪造 initiator，已绑定 Tab 使用其来源",async () => {
+  const h = await boot(), id = (await h.send("read")).config.profiles[0].id;
+  await h.send("setting",{id,key:"groupId",value:10});
+  const seen = [];
+  h.api.declarativeNetRequest.testMatchOutcome = async request => { seen.push(request); return {matchedRules:[]}; };
+  const base = {type:"testRequest",url:"https://api.test/data",resourceType:"xmlhttprequest",method:"get"};
+  await h.message({...base,tabId:-1}); await h.message({...base,tabId:1});
+  assert.ok(!("initiator" in seen[0])); assert.equal(seen[0].tabId,-1);
+  assert.equal(seen[1].initiator,"https://app.test");
 });

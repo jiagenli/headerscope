@@ -1,6 +1,6 @@
 export const resourceTypes = [
   "main_frame", "sub_frame", "xmlhttprequest", "script", "stylesheet", "image",
-  "font", "object", "ping", "csp_report", "media", "websocket", "other"
+  "font", "object", "ping", "csp_report", "media", "websocket", "webtransport", "webbundle", "other"
 ];
 export const requestMethods = ["get","post","put","delete","patch","options","head"];
 export const domainKeys = ["requestDomains","excludedRequestDomains","initiatorDomains"];

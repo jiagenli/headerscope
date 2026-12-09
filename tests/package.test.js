@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readFileSync,writeFileSync,mkdirSync,mkdtempSync,cpSync,rmSync,readdirSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {fileURLToPath} from "node:url";
+import {runtimeFiles,runtimeDirectories,stageRuntime,listFiles} from "../tools/runtime-files.mjs";
 import {inflateSync} from "node:zlib";
 
 const read = file => readFileSync(new URL("../"+file,import.meta.url));
@@ -125,4 +129,45 @@ test("新建 Profile 默认使用蓝色，已有颜色在存储和原生备份�
     assert.equal(normalizeBook({current:config}).current.profiles[0].color,color);
     assert.equal(importConfig(exportConfig(config)).profiles[0].color,color);
   }
+});
+
+const root = fileURLToPath(new URL("../",import.meta.url));
+test("发布清单覆盖入口静态可达的全部运行时文件与 8 个固定图标，且不含多余文件",() => {
+  const seen = new Set([manifest.background.service_worker,"index.html","core/tester-worker.js"]);
+  const queue = [...seen];
+  while (queue.length) {
+    const file = queue.pop(), base = new URL(file,"https://extension.test/");
+    if (!file.endsWith(".js")) continue;
+    for (const [,path] of read(file).toString().matchAll(/(?:from\s+|new URL\()"(\.\.?\/[^"]+\.js)"/g)) {
+      const next = new URL(path,base).pathname.slice(1);
+      if (!seen.has(next)) { seen.add(next); queue.push(next); }
+    }
+  }
+  const reachableCore = [...seen].filter(file => file.startsWith("core/")).sort();
+  assert.deepEqual(runtimeFiles.filter(file => file.startsWith("core/")).sort(),reachableCore);
+  const icons = [16,32,48,128].flatMap(size => [`icons/icon${size}.png`,`icons/icon${size}-off.png`]).sort();
+  assert.deepEqual(runtimeFiles.filter(file => file.startsWith("icons/")).sort(),icons);
+  assert.equal(icons.length,8);
+  assert.deepEqual(runtimeFiles.filter(file => !file.includes("/")).sort(),["LICENSE","background.js","index.html","manifest.json"]);
+  assert.deepEqual(runtimeDirectories,["build"]);
+  assert.ok(!runtimeFiles.some(file => /render-scheduler/.test(file)));
+});
+
+test("暂存目录只含运行时清单文件，core 与 icons 里的杂散文件不会进入发布包",() => {
+  const fixture = mkdtempSync(join(tmpdir(),"headerscope-pack-"));
+  try {
+    for (const file of [...runtimeFiles,"build/ui.js","build/ui.css"]) {
+      mkdirSync(join(fixture,file,".."),{recursive:true});
+      cpSync(join(root,file),join(fixture,file),{recursive:true});
+    }
+    writeFileSync(join(fixture,"core/local-note.txt"),"private");
+    writeFileSync(join(fixture,"core/render-scheduler.js"),"export {}");
+    writeFileSync(join(fixture,"icons/draft.png"),"x");
+    const staged = stageRuntime(fixture,join(fixture,"dist/stage"));
+    assert.deepEqual(staged,[...runtimeFiles,"build/ui.css","build/ui.js"].sort());
+    assert.ok(readdirSync(join(fixture,"dist/stage/core")).every(name => !/note|scheduler/.test(name)));
+    assert.deepEqual(listFiles(join(fixture,"dist/stage/icons")).length,8);
+    rmSync(join(fixture,"core/state.js"));
+    assert.throws(() => stageRuntime(fixture,join(fixture,"dist/stage2")),/Missing required runtime entry: core\/state\.js/);
+  } finally { rmSync(fixture,{recursive:true,force:true}); }
 });

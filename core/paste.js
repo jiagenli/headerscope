@@ -33,10 +33,24 @@ function shellWords(source) {
   return words;
 }
 
+// curl treats `-H 'Name:'` as "do not send" and `-H 'Name;'` as "send empty".
+function curlHeader(arg) {
+  const empty = arg.match(/^([^:;\s]+)\s*;\s*$/);
+  if (empty) return {name:empty[1],value:"",operation:"set"};
+  const remove = arg.match(/^([^:;\s]+)\s*:\s*$/);
+  return remove ? {name:remove[1],value:"",operation:"remove"} : null;
+}
+function headerFrom(line) {
+  const colon = line.indexOf(":");
+  const name = line.slice(0,colon).trim(), value = line.slice(colon+1).replace(/^[ \t]+|[ \t]+$/g,"");
+  if (colon < 1 || !validName(name) || !validValue(value)) throw Error("含无效 Header，请检查名称、冒号和换行");
+  return {name,value};
+}
 export function parseHeaders(source) {
   const text = source.replace(/\r\n/g,"\n").trim();
+  const curl = /^(?:curl(?:\.exe)?(?:\s|$)|-H|--header)/i.test(text);
   let lines = text.split("\n");
-  if (/^(?:curl(?:\.exe)?(?:\s|$)|-H|--header)/i.test(text)) {
+  if (curl) {
     const args = shellWords(text);
     lines = [];
     for (let i=0; i<args.length; i++) {
@@ -54,10 +68,9 @@ export function parseHeaders(source) {
   }
   const rows = [];
   for (const line of lines.filter(l => l.trim())) {
-    const colon = line.indexOf(":");
-    const name = line.slice(0,colon).trim(), value = line.slice(colon+1).replace(/^[ \t]+|[ \t]+$/g,"");
-    if (colon < 1 || !validName(name) || !validValue(value)) throw Error("含无效 Header，请检查名称、冒号和换行");
-    rows.push({name,value});
+    const special = curl ? curlHeader(line.trim()) : null;
+    if (special && validName(special.name)) rows.push(special);
+    else rows.push(headerFrom(line));
   }
   if (!rows.length) throw Error("未找到 Header");
   return rows;
